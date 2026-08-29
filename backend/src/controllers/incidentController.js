@@ -1,9 +1,10 @@
-﻿/**
+/**
  * Resilify AI — Incident Controller
  * CRUD endpoints for incidents (Phase 1 stubs; AI pipeline added in Phase 2).
  */
 const { validationResult } = require('express-validator');
 const Incident = require('../models/Incident');
+const { runPipeline } = require('../services/incidentService');
 
 /**
  * GET /api/incidents — Fetch incidents with pagination, filter, search
@@ -57,10 +58,22 @@ const analyzeIncident = async (req, res, next) => {
   }
 
   try {
-    // TODO Phase 2: Call AI agent pipeline here
-    res.status(202).json({
+    const { rawLog, serviceName } = req.body;
+    // Client can pass a temporary room identifier via headers or body for streaming progress before incident creation
+    const tempRoom = req.headers['x-socket-room'] || req.body.socketRoom;
+
+    console.log(`[IncidentController] Starting incident analysis pipeline for service: ${serviceName}`);
+    const incident = await runPipeline({
+      rawLog,
+      serviceName,
+      userId: req.user._id,
+      tempRoom,
+    });
+
+    res.status(201).json({
       success: true,
-      message: 'Analysis pipeline not yet implemented. Arriving in Phase 2.',
+      message: 'Analysis pipeline completed and incident persisted.',
+      data: incident,
     });
   } catch (error) {
     next(error);

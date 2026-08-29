@@ -1,48 +1,193 @@
 ﻿/**
- * Resilify AI — Local AI Service (Phase 1 Stub)
- * Phase 2: Full implementation targeting Ollama / LM Studio via OpenAI SDK.
+ * Resilify AI — Local AI Service (Phase 2 — Full Implementation)
  *
- * Critical Rules (spec section 2):
- * - Timeout: 90 seconds (CPU-bound local inference)
- * - Fallback: rule-based parser if LLM is offline or times out
- * - Streaming: real-time Socket.IO events for each token chunk
+ * Targets Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1)
+ * via the OpenAI Node SDK.
+ *
+ * Spec Section 2 — Hardware Optimizations:
+ *   - Extended timeout: 90 seconds for CPU-bound inference
+ *   - Streaming via async iterator → emits Socket.IO events per chunk
+ *   - Automatic fallback to rule-based engine if LLM is offline / times out
  */
+
+'use strict';
+
 const OpenAI = require('openai');
 
-let client = null;
+// ─── Singleton LLM client ─────────────────────────────────────────────────────
+let _client = null;
 
 const getClient = () => {
-  if (!client) {
-    client = new OpenAI({
+  if (!_client) {
+    _client = new OpenAI({
       baseURL: process.env.LLM_BASE_URL || 'http://localhost:11434/v1',
-      apiKey: process.env.LLM_API_KEY || 'ollama',
-      timeout: parseInt(process.env.LLM_TIMEOUT_MS, 10) || 90000,
+      apiKey:  process.env.LLM_API_KEY  || 'ollama',
+      // Extended timeout — critical for 4-core CPU inference (spec §2.2)
+      timeout: parseInt(process.env.LLM_TIMEOUT_MS, 10) || 90_000,
+      maxRetries: 0, // No retries — let fallback logic handle failures
     });
   }
-  return client;
+  return _client;
 };
 
+// ─── Health Check ─────────────────────────────────────────────────────────────
+
 /**
- * checkLLMHealth - Ping the local LLM to see if it is online.
- * @returns {boolean}
+ * checkLLMHealth
+ * Pings the local LLM endpoint with a 5-second timeout.
+ * Used at the start of each agent run to decide: LLM path vs. fallback path.
+ * @returns {Promise<boolean>}
  */
 const checkLLMHealth = async () => {
   try {
     const ai = getClient();
-    await ai.models.list();
+    // Use a tight 5-second AbortController for the health probe
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5_000);
+    await ai.models.list({ signal: controller.signal });
+    clearTimeout(timeoutId);
     return true;
   } catch {
     return false;
   }
 };
 
+// ─── Non-Streaming Completion ─────────────────────────────────────────────────
+
 /**
- * streamCompletion - Phase 2 stub.
- * Will stream token chunks and emit Socket.IO events for live UI updates.
+ * generateCompletion
+ * Sends a prompt to the local LLM and returns the full text response.
+ * Used by the Parser Agent and RCA Agent (responses are short and structured).
+ *
+ * @param {object}  opts
+ * @param {string}  opts.systemPrompt   - System-role instruction for the model
+ * @param {string}  opts.userPrompt     - User-role content (log, context)
+ * @param {string}  [opts.model]        - Model identifier (defaults to env var)
+ * @param {number}  [opts.maxTokens]    - Max tokens to generate (default 512)
+ * @param {number}  [opts.temperature]  - Sampling temperature (default 0.1 for determinism)
+ * @returns {Promise<string>}           - Raw text response from the LLM
  */
-const streamCompletion = async ({ prompt, systemPrompt, socketRoom, eventName, io }) => {
-  // TODO Phase 2: Implement streaming with OpenAI SDK + Socket.IO emission
-  throw new Error('streamCompletion not yet implemented. Arriving in Phase 2.');
+const generateCompletion = async ({
+  systemPrompt,
+  userPrompt,
+  model,
+  maxTokens = 512,
+  temperature = 0.1,
+}) => {
+  const ai = getClient();
+  const chosenModel = model || process.env.LLM_MODEL || 'qwen2.5-coder:1.5b-instruct-q4_K_M';
+
+  const response = await ai.chat.completions.create({
+    model: chosenModel,
+    temperature,
+    max_tokens: maxTokens,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user',   content: userPrompt },
+    ],
+  });
+
+  return response.choices[0]?.message?.content || '';
 };
 
-module.exports = { getClient, checkLLMHealth, streamCompletion };
+// ─── Streaming Completion ─────────────────────────────────────────────────────
+
+/**
+ * streamCompletion
+ * Streams the LLM response token-by-token.
+ * Each chunk is passed to `onChunk` callback AND emitted via Socket.IO.
+ *
+ * @param {object}    opts
+ * @param {string}    opts.systemPrompt    - System instruction
+ * @param {string}    opts.userPrompt      - User content
+ * @param {string}    [opts.model]         - Model identifier
+ * @param {number}    [opts.maxTokens]     - Max tokens (default 1024)
+ * @param {number}    [opts.temperature]   - Temperature (default 0.2 for patch generation)
+ * @param {Function}  [opts.onChunk]       - Callback(chunk: string) for each token delta
+ * @param {object}    [opts.io]            - Socket.IO server instance
+ * @param {string}    [opts.socketRoom]    - Room to emit to (e.g. "session:abc123")
+ * @param {string}    [opts.socketEvent]   - Event name to emit (e.g. "agent:patch:chunk")
+ * @returns {Promise<string>}              - Full accumulated response
+ */
+const streamCompletion = async ({
+  systemPrompt,
+  userPrompt,
+  model,
+  maxTokens = 1024,
+  temperature = 0.2,
+  onChunk,
+  io,
+  socketRoom,
+  socketEvent = 'agent:patch:chunk',
+}) => {
+  const ai = getClient();
+  const chosenModel = model || process.env.LLM_MODEL || 'qwen2.5-coder:1.5b-instruct-q4_K_M';
+
+  const stream = await ai.chat.completions.create({
+    model: chosenModel,
+    temperature,
+    max_tokens: maxTokens,
+    stream: true,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user',   content: userPrompt },
+    ],
+  });
+
+  let fullText = '';
+
+  for await (const chunk of stream) {
+    const delta = chunk.choices[0]?.delta?.content || '';
+    if (!delta) continue;
+
+    fullText += delta;
+
+    // Call the local callback if provided
+    if (typeof onChunk === 'function') {
+      onChunk(delta);
+    }
+
+    // Emit token to connected frontend via Socket.IO
+    if (io && socketRoom && delta) {
+      io.to(socketRoom).emit(socketEvent, { chunk: delta, accumulated: fullText });
+    }
+  }
+
+  return fullText;
+};
+
+// ─── JSON Extraction Helper ───────────────────────────────────────────────────
+
+/**
+ * extractJSON
+ * Safely extracts the first JSON object from an LLM text response.
+ * LLMs often wrap JSON in markdown code fences — this strips them.
+ *
+ * @param {string} text - Raw LLM response
+ * @returns {object|null}
+ */
+const extractJSON = (text) => {
+  try {
+    // Strip markdown code fences
+    const cleaned = text
+      .replace(/```json\s*/gi, '')
+      .replace(/```\s*/g, '')
+      .trim();
+
+    // Find the first { ... } block
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+
+    return JSON.parse(match[0]);
+  } catch {
+    return null;
+  }
+};
+
+module.exports = {
+  getClient,
+  checkLLMHealth,
+  generateCompletion,
+  streamCompletion,
+  extractJSON,
+};
