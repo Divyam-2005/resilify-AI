@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import axios from "axios";
+import { verifyIncidentPatch } from "../../services/api";
 
 const STATUSES = ["OPEN", "INVESTIGATING", "RESOLVED", "IGNORED"];
 
@@ -17,7 +18,8 @@ export default function IncidentDetailPage() {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [terminalOutput, setTerminalOutput] = useState(null);
   useEffect(() => {
     if (!id) return;
     const token = localStorage.getItem("resilify_token");
@@ -29,6 +31,20 @@ export default function IncidentDetailPage() {
       .catch(() => router.push("/incidents"))
       .finally(() => setLoading(false));
   }, [id, router]);
+  const handleRunVerification = async () => {
+    setIsVerifying(true);
+    try {
+      const data = await verifyIncidentPatch(id, "npm test");
+      if (data.success) {
+        setTerminalOutput(data.verification);
+        if (data.incident) setIncident(data.incident);
+      }
+    } catch (error) {
+      console.error("Verification failed:", error);
+    } finally {
+      setIsVerifying(false);
+    }
+  };
 
   const updateStatus = async (newStatus) => {
     setUpdating(true);
@@ -134,6 +150,36 @@ export default function IncidentDetailPage() {
               <pre className="terminal text-xs text-green-300 whitespace-pre-wrap bg-slate-900 rounded-lg p-4 max-h-80 overflow-y-auto">{incident.proposedPatch}</pre>
             </div>
           )}
+
+          {/* Sandbox Terminal Panel */}
+          <div className="mt-6 rounded-lg border border-gray-800 bg-gray-900 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="font-mono text-sm text-gray-400">
+                $ npm test (Sandbox Test Runner)
+              </span>
+              <button
+                onClick={handleRunVerification}
+                disabled={isVerifying}
+                className="flex items-center gap-2 rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:bg-gray-700"
+              >
+                {isVerifying ? "Running Tests..." : "Run Terminal Verification"}
+              </button>
+            </div>
+
+            {terminalOutput ? (
+              <div className="space-y-1 overflow-x-auto rounded bg-black p-3 font-mono text-xs text-green-400">
+                <div className="text-gray-500">
+                  [Command]: {terminalOutput.command} | [Duration]: {terminalOutput.duration} | [Exit Code]: {terminalOutput.exitCode}
+                </div>
+                <hr className="my-2 border-gray-800" />
+                <pre>{terminalOutput.stdout || terminalOutput.stderr}</pre>
+              </div>
+            ) : (
+              <div className="font-mono text-xs italic text-gray-500">
+                Click 'Run Terminal Verification' to run automated unit tests against the generated patch.
+              </div>
+            )}
+          </div>
         </main>
       </div>
     </>

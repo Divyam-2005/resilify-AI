@@ -5,6 +5,7 @@
 const { validationResult } = require('express-validator');
 const Incident = require('../models/Incident');
 const { runPipeline } = require('../services/incidentService');
+const { runVerification } = require('../services/sandboxService');
 
 /**
  * GET /api/incidents — Fetch incidents with pagination, filter, search
@@ -154,10 +155,44 @@ const deleteIncident = async (req, res, next) => {
   }
 };
 
+/**
+ * POST /api/incidents/:id/verify
+ */
+const verifyIncidentPatch = async (req, res, next) => {
+  try {
+    const incident = await Incident.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    });
+
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+
+    const command = req.body.command || 'npm test';
+    const result = await runVerification(command);
+
+    incident.verificationResult = result;
+    if (result.success) {
+      incident.status = 'RESOLVED';
+    }
+    await incident.save();
+
+    res.status(200).json({
+      success: true,
+      verification: result,
+      incident,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getIncidents,
   analyzeIncident,
   getIncidentById,
   updateIncidentStatus,
   deleteIncident,
+  verifyIncidentPatch,
 };

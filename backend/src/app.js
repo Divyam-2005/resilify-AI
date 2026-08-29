@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Resilify AI — Express App Configuration
  * Configures all middleware, routes, and error handlers.
  */
@@ -10,6 +10,7 @@ const morgan = require('morgan');
 const authRoutes = require('./routes/authRoutes');
 const incidentRoutes = require('./routes/incidentRoutes');
 const metricRoutes = require('./routes/metricRoutes');
+const webhookRoutes = require('./routes/webhookRoutes');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
 const app = express();
@@ -61,6 +62,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/incidents', incidentRoutes);
 app.use('/api/metrics', metricRoutes);
+app.use('/api/webhooks', webhookRoutes);
 
 // ---- 404 Handler ----
 app.use(notFound);

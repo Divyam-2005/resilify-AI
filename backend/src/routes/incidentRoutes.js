@@ -9,6 +9,7 @@ const {
   getIncidentById,
   updateIncidentStatus,
   deleteIncident,
+  verifyIncidentPatch,
 } = require('../controllers/incidentController');
 const { protect } = require('../middleware/auth');
 
@@ -28,5 +29,6 @@ router.post('/analyze', analyzeValidators, analyzeIncident);
 router.get('/:id', getIncidentById);
 router.patch('/:id/status', updateIncidentStatus);
 router.delete('/:id', deleteIncident);
+router.post('/:id/verify', verifyIncidentPatch);
 
 module.exports = router;

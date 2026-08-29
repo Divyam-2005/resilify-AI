@@ -36,4 +36,10 @@ api.interceptors.response.use(
   }
 );
 
+// ---- Verify Incident Patch (Sandbox Runner) ----
+export const verifyIncidentPatch = async (id, command = "npm test") => {
+  const response = await api.post(`/incidents/${id}/verify`, { command });
+  return response.data;
+};
+
 export default api;

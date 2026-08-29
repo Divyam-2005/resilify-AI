@@ -2,7 +2,7 @@
  * Resilify AI — Next.js Custom App
  * Wraps all pages with global CSS and Zustand auth state rehydration.
  */
-import "@/styles/globals.css";
+import "../styles/globals.css";
 import Head from "next/head";
 
 export default function App({ Component, pageProps }) {
