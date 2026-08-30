@@ -42,4 +42,10 @@ export const verifyIncidentPatch = async (id, command = "npm test") => {
   return response.data;
 };
 
+// ---- Fetch Telemetry & System Metrics ----
+export const getSystemMetrics = async () => {
+  const response = await api.get('/metrics');
+  return response.data;
+};
+
 export default api;

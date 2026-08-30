@@ -3,7 +3,9 @@
  * Professional hero showcasing platform architecture, agent flow, and CTAs.
  */
 import Head from "next/head";
+import { useState, useEffect } from "react";
 import Link from "next/link";
+import { getSystemMetrics } from '../services/api';
 
 const AgentStep = ({ number, label, description, color }) => (
   <div className="flex items-start gap-4">
@@ -25,7 +27,26 @@ const FeatureCard = ({ icon, title, description }) => (
   </div>
 );
 
+
 export default function LandingPage() {
+  const [metrics, setMetrics] = useState(null);
+
+  useEffect(() => {
+    const fetchMetrics = async () => {
+      try {
+        const data = await getSystemMetrics();
+        if (data.success) {
+          setMetrics(data.metrics);
+        }
+      } catch (err) {
+        console.error('Failed to load system metrics:', err);
+      }
+    };
+
+    fetchMetrics();
+    const interval = setInterval(fetchMetrics, 10000);
+    return () => clearInterval(interval);
+  }, []);
   return (
     <>
       <Head>
@@ -75,6 +96,31 @@ export default function LandingPage() {
             </Link>
           </div>
         </section>
+        {/* ---- Live Telemetry Stats ---- */}
+        {metrics && (
+          <section className="px-6 py-4 max-w-6xl mx-auto">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-6 glass-card rounded-xl">
+              <div className="text-center md:text-left">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Incidents</p>
+                <p className="text-2xl font-bold text-white mt-1">{metrics.totalIncidents}</p>
+              </div>
+              <div className="text-center md:text-left">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Resolution Rate</p>
+                <p className="text-2xl font-bold text-emerald-400 mt-1">{metrics.resolutionRate}</p>
+              </div>
+              <div className="text-center md:text-left">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Avg AI Confidence</p>
+                <p className="text-2xl font-bold text-blue-400 mt-1">{metrics.avgConfidenceScore}%</p>
+              </div>
+              <div className="text-center md:text-left">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">System Health</p>
+                <span className="inline-block px-2.5 py-1 mt-1 text-xs font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-800 rounded">
+                  ● {metrics.systemStatus}
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* ---- Agent Pipeline ---- */}
         <section className="px-6 py-16 max-w-4xl mx-auto">
