@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Incident Mongoose Model
+ * Resilify AI - Incident Mongoose Model
  * Schema: Section 4 of specs_Res.md
  */
 const mongoose = require('mongoose');

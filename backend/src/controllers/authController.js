@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Auth Controller
+ * Resilify AI - Auth Controller
  * Handles register, login, and profile endpoints.
  * Uses express-validator for input validation (spec section 8).
  */
@@ -84,7 +84,7 @@ const login = async (req, res, next) => {
 };
 
 /**
- * GET /api/auth/me — Protected route
+ * GET /api/auth/me - Protected route
  */
 const getMe = async (req, res) => {
   res.status(200).json({

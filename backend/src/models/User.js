@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — User Mongoose Model
+ * Resilify AI - User Mongoose Model
  * Schema: Section 4 of specs_Res.md
  * Security: Password stored as bcrypt hash (cost factor 12), never returned in queries.
  */

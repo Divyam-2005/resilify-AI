@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Environment Variable Validator
+ * Resilify AI - Environment Variable Validator
  * Called at startup to fail-fast if required vars are missing.
  */
 const REQUIRED_VARS = [

@@ -1,5 +1,5 @@
 /**
- * Resilify AI — Phase 4 Webhook Verification Script
+ * Resilify AI - Phase 4 Webhook Verification Script
  * Sends a mock incident/crash payload to the webhook endpoint.
  * Run with: node test-webhook.js
  */

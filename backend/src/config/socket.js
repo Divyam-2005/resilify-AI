@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Socket.IO Configuration
+ * Resilify AI - Socket.IO Configuration
  * Manages the Socket.IO server instance for real-time agent streaming.
  */
 const { Server } = require('socket.io');

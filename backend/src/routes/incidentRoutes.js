@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Incident Routes
+ * Resilify AI - Incident Routes
  */
 const express = require('express');
 const { body } = require('express-validator');

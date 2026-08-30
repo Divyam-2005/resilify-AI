@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — MongoDB Atlas Connection
+ * Resilify AI - MongoDB Atlas Connection
  * Uses Mongoose with connection pooling and event listeners.
  */
 const mongoose = require('mongoose');

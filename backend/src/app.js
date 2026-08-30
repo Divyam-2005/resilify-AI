@@ -1,5 +1,5 @@
 /**
- * Resilify AI — Express App Configuration
+ * Resilify AI - Express App Configuration
  * Configures all middleware, routes, and error handlers.
  */
 const express = require('express');

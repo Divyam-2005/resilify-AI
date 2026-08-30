@@ -1,10 +1,10 @@
 ﻿/**
- * Resilify AI — Root Cause Analysis (RCA) Agent (Phase 2 — Full Implementation)
+ * Resilify AI - Root Cause Analysis (RCA) Agent (Phase 2 - Full Implementation)
  *
  * Analyzes stack trace frames against parsed error data to identify:
  *   - The exact file, function, and line number of the failure
  *   - The underlying code-level cause
- *   - A confidence score (0–100%)
+ *   - A confidence score (0-100%)
  *
  * Strategy:
  *   1. Build a structured prompt from parsedData + raw log
@@ -48,15 +48,15 @@ Given a parsed error classification and the raw stack trace, identify the precis
 Return ONLY a valid JSON object with no surrounding text:
 
 {
-  "rootCause": "<2–4 sentence explanation of exactly why this error occurred and what code path triggered it>",
+  "rootCause": "<2-4 sentence explanation of exactly why this error occurred and what code path triggered it>",
   "affectedFunction": "<function or module name where the failure originated>",
-  "confidenceScore": <integer 0–100 representing how certain you are>,
+  "confidenceScore": <integer 0-100 representing how certain you are>,
   "fixHint": "<one-line actionable hint for the developer>"
 }
 
 Guidelines:
 - Be specific about file paths, function names, and configuration issues from the stack trace.
-- confidenceScore: 85–100 = definitive cause identified. 60–84 = likely cause. Below 60 = uncertain.
+- confidenceScore: 85-100 = definitive cause identified. 60-84 = likely cause. Below 60 = uncertain.
 - Keep rootCause under 300 characters.`;
 
 /**

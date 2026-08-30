@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Centralized Error Handler Middleware
+ * Resilify AI - Centralized Error Handler Middleware
  */
 
 // 404 handler for unmatched routes
@@ -9,7 +9,7 @@ const notFound = (req, res, next) => {
   next(error);
 };
 
-// Global error handler — must have 4 params for Express to treat as error handler
+// Global error handler - must have 4 params for Express to treat as error handler
 const errorHandler = (err, req, res, next) => {
   // Default to 500 if status is still 200 (means error was unexpected)
   const statusCode = res.statusCode === 200 ? 500 : res.statusCode;

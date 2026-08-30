@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Auth Routes
+ * Resilify AI - Auth Routes
  * All inputs validated with express-validator (spec section 8)
  */
 const express = require('express');

@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Patch Synthesis Agent (Phase 2 — Full Implementation)
+ * Resilify AI - Patch Synthesis Agent (Phase 2 - Full Implementation)
  *
  * Prompts qwen2.5-coder to generate a clean, safe code fix.
  * Support streaming via Socket.IO directly to the frontend.

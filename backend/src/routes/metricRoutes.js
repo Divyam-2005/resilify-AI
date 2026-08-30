@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Metrics & Presets Routes
+ * Resilify AI - Metrics & Presets Routes
  */
 const express = require('express');
 const Incident = require('../models/Incident');

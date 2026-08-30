@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — JWT Authentication Middleware
+ * Resilify AI - JWT Authentication Middleware
  * Validates Bearer token and attaches user to req.user
  */
 const jwt = require('jsonwebtoken');
@@ -18,7 +18,7 @@ const protect = async (req, res, next) => {
   if (!token) {
     return res.status(401).json({
       success: false,
-      message: 'Not authorized — no token provided.',
+      message: 'Not authorized - no token provided.',
     });
   }
 
@@ -47,7 +47,7 @@ const adminOnly = (req, res, next) => {
   }
   res.status(403).json({
     success: false,
-    message: 'Access denied — admin role required.',
+    message: 'Access denied - admin role required.',
   });
 };
 

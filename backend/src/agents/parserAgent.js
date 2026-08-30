@@ -1,7 +1,7 @@
 ﻿/**
- * Resilify AI — Log Parser Agent (Phase 2 — Full Implementation)
+ * Resilify AI - Log Parser Agent (Phase 2 - Full Implementation)
  *
- * Strategy (spec §2.3 — Fallback Rule-Based Diagnostic Engine):
+ * Strategy (spec §2.3 - Fallback Rule-Based Diagnostic Engine):
  *   1. Try LLM-powered classification (returns structured JSON)
  *   2. If LLM is offline OR response cannot be parsed → fall back to rule-based
  *

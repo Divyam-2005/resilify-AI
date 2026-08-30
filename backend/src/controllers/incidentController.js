@@ -1,5 +1,5 @@
 /**
- * Resilify AI — Incident Controller
+ * Resilify AI - Incident Controller
  * CRUD endpoints for incidents (Phase 1 stubs; AI pipeline added in Phase 2).
  */
 const { validationResult } = require('express-validator');
@@ -8,7 +8,7 @@ const { runPipeline } = require('../services/incidentService');
 const { runVerification } = require('../services/sandboxService');
 
 /**
- * GET /api/incidents — Fetch incidents with pagination, filter, search
+ * GET /api/incidents - Fetch incidents with pagination, filter, search
  */
 const getIncidents = async (req, res, next) => {
   try {
@@ -50,7 +50,7 @@ const getIncidents = async (req, res, next) => {
 };
 
 /**
- * POST /api/incidents/analyze — Core AI pipeline (stub for Phase 1)
+ * POST /api/incidents/analyze - Core AI pipeline (stub for Phase 1)
  */
 const analyzeIncident = async (req, res, next) => {
   const errors = validationResult(req);

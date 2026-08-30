@@ -1,5 +1,5 @@
 /**
- * Resilify AI — Webhook Controller (Phase 4)
+ * Resilify AI - Webhook Controller (Phase 4)
  * Ingests external crash/alert payloads, extracts service & stack,
  * triggers 4-stage AI diagnostics, and returns persistent results.
  */
@@ -7,7 +7,7 @@ const User = require('../models/User');
 const { runPipeline } = require('../services/incidentService');
 
 /**
- * POST /api/webhooks — Ingest external alert/crash payload
+ * POST /api/webhooks - Ingest external alert/crash payload
  */
 const processWebhook = async (req, res, next) => {
   try {
@@ -22,7 +22,7 @@ const processWebhook = async (req, res, next) => {
       if (!providedSecret || providedSecret !== expectedSecret) {
         return res.status(401).json({
           success: false,
-          message: 'Unauthorized — invalid or missing webhook secret.',
+          message: 'Unauthorized - invalid or missing webhook secret.',
         });
       }
     } else {
@@ -54,14 +54,14 @@ const processWebhook = async (req, res, next) => {
     if (!rawLog) {
       return res.status(400).json({
         success: false,
-        message: 'Bad Request — could not extract raw log or stack trace from payload.',
+        message: 'Bad Request - could not extract raw log or stack trace from payload.',
       });
     }
 
     if (!serviceName) {
       return res.status(400).json({
         success: false,
-        message: 'Bad Request — could not extract microservice name from payload.',
+        message: 'Bad Request - could not extract microservice name from payload.',
       });
     }
 
@@ -85,7 +85,7 @@ const processWebhook = async (req, res, next) => {
     if (!user) {
       return res.status(500).json({
         success: false,
-        message: 'Server Error — no developer account exists in the database. Please register a user first.',
+        message: 'Server Error - no developer account exists in the database. Please register a user first.',
       });
     }
 

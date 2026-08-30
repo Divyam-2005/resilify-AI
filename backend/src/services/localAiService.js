@@ -1,30 +1,36 @@
 ﻿/**
- * Resilify AI — Local AI Service (Phase 2 — Full Implementation)
+ * Resilify AI - Local AI Service (Phase 2 - Full Implementation)
  *
  * Targets Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1)
  * via the OpenAI Node SDK.
  *
- * Spec Section 2 — Hardware Optimizations:
+ * Spec Section 2 - Hardware Optimizations:
  *   - Extended timeout: 90 seconds for CPU-bound inference
  *   - Streaming via async iterator → emits Socket.IO events per chunk
  *   - Automatic fallback to rule-based engine if LLM is offline / times out
  */
 
 'use strict';
-
+if (process.env.LLM_MODEL) process.env.LLM_MODEL = process.env.LLM_MODEL.replace(/[\u2013\u2014]/g, '-').trim();
 const OpenAI = require('openai');
 
 // ─── Singleton LLM client ─────────────────────────────────────────────────────
 let _client = null;
 
+// Helper to strip special Unicode dashes (en-dash/em-dash) from environment strings
+const getModelName = () => {
+  const model = process.env.LLM_MODEL || 'llama-3.1-8b-instant';
+  return model.replace(/[\u2013\u2014]/g, '-').trim();
+};
+
 const getClient = () => {
   if (!_client) {
     _client = new OpenAI({
-      baseURL: process.env.LLM_BASE_URL || 'http://localhost:11434/v1',
-      apiKey:  process.env.LLM_API_KEY  || 'ollama',
-      // Extended timeout — critical for 4-core CPU inference (spec §2.2)
+      baseURL: process.env.LLM_BASE_URL || 'https://api.groq.com/openai/v1',
+      apiKey: process.env.LLM_API_KEY,
+      // Extended timeout - critical for 4-core CPU inference (spec §2.2)
       timeout: parseInt(process.env.LLM_TIMEOUT_MS, 10) || 90_000,
-      maxRetries: 0, // No retries — let fallback logic handle failures
+      maxRetries: 0, // No retries - let fallback logic handle failures
     });
   }
   return _client;
@@ -75,15 +81,15 @@ const generateCompletion = async ({
   temperature = 0.1,
 }) => {
   const ai = getClient();
-  const chosenModel = model || process.env.LLM_MODEL || 'qwen2.5-coder:1.5b-instruct-q4_K_M';
+  const chosenModel = (process.env.LLM_MODEL || 'llama-3.1-8b-instant').replace(/[\u2013\u2014]/g, '-').trim();
 
   const response = await ai.chat.completions.create({
-    model: chosenModel,
+    model: (chosenModel || 'llama-3.1-8b-instant').replace(/[\u2010-\u2015\u2212]/g, '-'),
     temperature,
     max_tokens: maxTokens,
     messages: [
       { role: 'system', content: systemPrompt },
-      { role: 'user',   content: userPrompt },
+      { role: 'user', content: userPrompt },
     ],
   });
 
@@ -121,16 +127,16 @@ const streamCompletion = async ({
   socketEvent = 'agent:patch:chunk',
 }) => {
   const ai = getClient();
-  const chosenModel = model || process.env.LLM_MODEL || 'qwen2.5-coder:1.5b-instruct-q4_K_M';
+  const chosenModel = (process.env.LLM_MODEL || 'llama-3.1-8b-instant').replace(/[\u2013\u2014]/g, '-').trim();
 
   const stream = await ai.chat.completions.create({
-    model: chosenModel,
+    model: (chosenModel || 'llama-3.1-8b-instant').replace(/[\u2010-\u2015\u2212]/g, '-'),
     temperature,
     max_tokens: maxTokens,
     stream: true,
     messages: [
       { role: 'system', content: systemPrompt },
-      { role: 'user',   content: userPrompt },
+      { role: 'user', content: userPrompt },
     ],
   });
 
@@ -161,7 +167,7 @@ const streamCompletion = async ({
 /**
  * extractJSON
  * Safely extracts the first JSON object from an LLM text response.
- * LLMs often wrap JSON in markdown code fences — this strips them.
+ * LLMs often wrap JSON in markdown code fences - this strips them.
  *
  * @param {string} text - Raw LLM response
  * @returns {object|null}

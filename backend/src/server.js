@@ -1,5 +1,5 @@
 ﻿/**
- * Resilify AI — Express Server Entry Point
+ * Resilify AI - Express Server Entry Point
  * Phase 1: Core server setup with MongoDB, Socket.IO, security middleware
  */
 require('dotenv').config();

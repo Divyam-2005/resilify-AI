@@ -1,11 +1,11 @@
 ﻿/**
- * Resilify AI — Incident Processing Service (Phase 2)
+ * Resilify AI - Incident Processing Service (Phase 2)
  *
  * Orchestrates the sequential 4-stage agent pipeline:
- *   1. Parser Agent — parses and categorizes the log.
- *   2. RCA Agent — conducts root cause analysis.
- *   3. Patch Agent — generates patch/code fix (streams via Socket.IO).
- *   4. Persistence — saves final results to MongoDB.
+ *   1. Parser Agent - parses and categorizes the log.
+ *   2. RCA Agent - conducts root cause analysis.
+ *   3. Patch Agent - generates patch/code fix (streams via Socket.IO).
+ *   4. Persistence - saves final results to MongoDB.
  *
  * Emits step-by-step progress events via Socket.IO.
  */
