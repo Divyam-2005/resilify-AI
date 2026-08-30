@@ -176,7 +176,7 @@ export default function IncidentDetailPage() {
               </div>
             ) : (
               <div className="font-mono text-xs italic text-gray-500">
-                Click 'Run Terminal Verification' to run automated unit tests against the generated patch.
+                Click &apos;Run Terminal Verification&apos; to run automated unit tests against the generated patch.
               </div>
             )}
           </div>
