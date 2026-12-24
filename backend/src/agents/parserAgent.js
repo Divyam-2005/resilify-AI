@@ -1,138 +1,171 @@
 ﻿/**
- * Resilify AI - Log Parser Agent (Phase 2 - Full Implementation)
+ * Resilify AI - Log Parser Agent (Stage 1, v2)
  *
- * Strategy (spec §2.3 - Fallback Rule-Based Diagnostic Engine):
- *   1. Try LLM-powered classification (returns structured JSON)
- *   2. If LLM is offline OR response cannot be parsed → fall back to rule-based
+ * Strategy:
+ *   1. Call local Ollama via Zod-validated `generateStructuredJSON` (with 1 targeted repair retry).
+ *   2. Fall back to deterministic rule-based parser if LLM is offline or output remains invalid.
  *
- * Output shape:
- *   { errorType, severity, filePath, lineNumber, summary, usedFallback }
+ * Fixes:
+ *   - Preserves CRITICAL severity in fallback mode (no longer downgraded to HIGH).
+ *   - Supports both parenthesized `at fn (path:line:col)` and bare `at path:line:col` stack frames.
+ *   - Propagates AbortError immediately on cancellation.
  */
-
 'use strict';
 
-const { generateCompletion, extractJSON } = require('../services/localAiService');
+const { generateStructuredJSON, isAbortError } = require('../services/localAiService');
+const { parserOutputSchema } = require('../validation/schemas');
 
-// ─── Error pattern rules (fallback engine) ────────────────────────────────────
 const ERROR_PATTERNS = [
-  { pattern: /ETIMEDOUT|MongooseServerSelectionError|connect ETIMEDOUT/i,
-    type: 'DATABASE_TIMEOUT',    severity: 'CRITICAL' },
-  { pattern: /heap out of memory|CALL_AND_RETRY_LAST|OOM|JavaScript heap/i,
-    type: 'MEMORY_LEAK',         severity: 'FATAL' },
-  { pattern: /TokenExpiredError|JsonWebTokenError|jwt expired|jwt malformed/i,
-    type: 'AUTH_FAILURE',        severity: 'HIGH' },
-  { pattern: /SyntaxError|unexpected token|ParseError|is not a function/i,
-    type: 'SYNTAX_ERROR',        severity: 'WARNING' },
-  { pattern: /ECONNREFUSED|ENOTFOUND|socket hang up|ECONNRESET/i,
-    type: 'NETWORK_DISRUPTION',  severity: 'CRITICAL' },
-  { pattern: /UnhandledPromiseRejection|uncaughtException|TypeError: Cannot/i,
-    type: 'UNHANDLED_EXCEPTION', severity: 'FATAL' },
+  {
+    pattern: /ETIMEDOUT|MongooseServerSelectionError|MongoPoolClearedError|connection pool|connect ETIMEDOUT/i,
+    type: 'DATABASE_TIMEOUT',
+    severity: 'CRITICAL',
+  },
+  {
+    pattern: /heap out of memory|CALL_AND_RETRY_LAST|OOM|JavaScript heap/i,
+    type: 'MEMORY_LEAK',
+    severity: 'FATAL',
+  },
+  {
+    pattern: /TokenExpiredError|JsonWebTokenError|jwt expired|jwt malformed|Unauthorized/i,
+    type: 'AUTH_FAILURE',
+    severity: 'HIGH',
+  },
+  {
+    pattern: /SyntaxError|unexpected token|ParseError|is not a function/i,
+    type: 'SYNTAX_ERROR',
+    severity: 'WARNING',
+  },
+  {
+    pattern: /ECONNREFUSED|ENOTFOUND|socket hang up|ECONNRESET/i,
+    type: 'NETWORK_DISRUPTION',
+    severity: 'CRITICAL',
+  },
+  {
+    pattern: /UnhandledPromiseRejection|uncaughtException|TypeError: Cannot|ConcurrencyError/i,
+    type: 'UNHANDLED_EXCEPTION',
+    severity: 'CRITICAL',
+  },
 ];
 
-// Maps error types to MongoDB severity field (spec §4)
+// Preserves CRITICAL accurately instead of downgrading CRITICAL -> HIGH
 const SEVERITY_MAP = {
-  FATAL: 'CRITICAL',   // Map FATAL → CRITICAL for Incident schema enum
-  CRITICAL: 'HIGH',
+  FATAL: 'CRITICAL',
+  CRITICAL: 'CRITICAL',
   HIGH: 'HIGH',
   WARNING: 'MEDIUM',
+  MEDIUM: 'MEDIUM',
   INFO: 'LOW',
+  LOW: 'LOW',
 };
 
-// ─── Rule-based fallback ──────────────────────────────────────────────────────
+/**
+ * Extracts file path and line number from standard Node.js stack traces,
+ * matching both `at fn (file:line:col)` and bare `at file:line:col`.
+ */
+const extractLocationFromStack = (rawLog) => {
+  const parenthesized = rawLog.match(/at\s+[^\r\n(]+\s+\(([^():\r\n]+(?::[^():\r\n]+)?):(\d+):\d+\)/);
+  if (parenthesized) {
+    return {
+      filePath: parenthesized[1].trim(),
+      lineNumber: parseInt(parenthesized[2], 10) || 0,
+    };
+  }
+
+  const bareFrame = rawLog.match(/at\s+(?:async\s+)?([^\s():\r\n]+(?::[^\s():\r\n]+)?):(\d+):\d+/);
+  if (bareFrame) {
+    return {
+      filePath: bareFrame[1].trim(),
+      lineNumber: parseInt(bareFrame[2], 10) || 0,
+    };
+  }
+
+  return { filePath: 'unknown', lineNumber: 0 };
+};
 
 /**
- * ruleBasedParse
- * Deterministic pattern-matching parser. Zero LLM dependency.
- * @param {string} rawLog
- * @returns {object}
+ * Deterministic rule-based fallback parser (zero LLM dependency).
  */
 const ruleBasedParse = (rawLog) => {
+  const { filePath, lineNumber } = extractLocationFromStack(rawLog);
+
   for (const { pattern, type, severity } of ERROR_PATTERNS) {
     if (pattern.test(rawLog)) {
-      const fileMatch = rawLog.match(/at\s+.+\s+\((.+?):(\d+):\d+\)/);
       const incidentSeverity = SEVERITY_MAP[severity] || 'MEDIUM';
+      const firstLine = String(rawLog).trim().split(/\r?\n/)[0].slice(0, 140);
       return {
         errorType: type,
         severity: incidentSeverity,
-        filePath: fileMatch ? fileMatch[1] : 'unknown',
-        lineNumber: fileMatch ? parseInt(fileMatch[2], 10) : 0,
-        summary: `Rule-based detection: ${type} pattern matched.`,
+        filePath,
+        lineNumber,
+        summary: `Rule-based detection (${type}): ${firstLine}`.slice(0, 200),
         usedFallback: true,
+        modelUsed: 'rule-based-fallback',
+        repaired: false,
       };
     }
   }
-  // Default catch-all
+
   return {
     errorType: 'UNHANDLED_EXCEPTION',
     severity: 'MEDIUM',
-    filePath: 'unknown',
-    lineNumber: 0,
-    summary: 'No known pattern matched. Classified as unhandled exception.',
+    filePath,
+    lineNumber,
+    summary: 'No known pattern matched; classified as unhandled exception.',
     usedFallback: true,
+    modelUsed: 'rule-based-fallback',
+    repaired: false,
   };
 };
 
-// ─── LLM-powered parser ───────────────────────────────────────────────────────
+const PARSER_SCHEMA_HINT = `{
+  "errorType": "SYNTAX_ERROR | DATABASE_TIMEOUT | MEMORY_LEAK | AUTH_FAILURE | NETWORK_DISRUPTION | UNHANDLED_EXCEPTION",
+  "severity": "LOW | MEDIUM | HIGH | CRITICAL",
+  "filePath": "string (file path from stack trace, or 'unknown')",
+  "lineNumber": 0,
+  "summary": "single sentence under 200 chars describing the error"
+}`;
 
 const PARSER_SYSTEM_PROMPT = `You are a senior SRE engineer and log analysis expert.
-Analyze the provided stack trace or log output and return ONLY a valid JSON object.
+Analyze the provided stack trace or log output and return ONLY a valid JSON object matching this exact schema:
 
-Required JSON format:
-{
-  "errorType": "<one of: SYNTAX_ERROR | DATABASE_TIMEOUT | MEMORY_LEAK | AUTH_FAILURE | NETWORK_DISRUPTION | UNHANDLED_EXCEPTION>",
-  "severity": "<one of: LOW | MEDIUM | HIGH | CRITICAL>",
-  "filePath": "<extracted file path from stack trace, or 'unknown'>",
-  "lineNumber": <line number as integer, or 0>,
-  "summary": "<one sentence describing the specific error>"
-}
+${PARSER_SCHEMA_HINT}
 
 Rules:
-- Respond with ONLY the JSON object. No explanations, no markdown, no preamble.
-- severity CRITICAL = service is down. HIGH = major feature broken. MEDIUM = degraded. LOW = warning.
+- Respond with ONLY the JSON object. No explanations, no markdown fences, no preamble.
+- severity CRITICAL = service/core flow down or fatal crash. HIGH = major feature broken. MEDIUM = degraded. LOW = minor warning.
 - If multiple errors appear, classify the most severe one.`;
 
 /**
- * parseLog
- * Main entry point. Tries LLM first, falls back to rule engine.
- *
- * @param {string}  rawLog      - Raw stack trace string
- * @param {boolean} llmOnline   - Whether LLM health check passed
- * @returns {Promise<object>}
+ * Main Log Parser stage entry point.
  */
-const parseLog = async (rawLog, llmOnline = true) => {
+const parseLog = async (rawLog, { llmOnline = true, model, signal } = {}) => {
   if (llmOnline) {
     try {
-      const response = await generateCompletion({
+      const { data, modelUsed, repaired } = await generateStructuredJSON({
         systemPrompt: PARSER_SYSTEM_PROMPT,
-        userPrompt: `Analyze this log:\n\n${rawLog.slice(0, 3000)}`, // Truncate to avoid token overflow
+        userPrompt: `Analyze this log:\n\n${rawLog.slice(0, 3000)}`,
+        schema: parserOutputSchema,
+        schemaHint: PARSER_SCHEMA_HINT,
+        model,
         maxTokens: 256,
-        temperature: 0.05, // Near-zero for deterministic classification
+        temperature: 0.05,
+        signal,
       });
 
-      const parsed = extractJSON(response);
-      if (parsed && parsed.errorType && parsed.severity) {
-        // Validate enum values
-        const validTypes = ['SYNTAX_ERROR', 'DATABASE_TIMEOUT', 'MEMORY_LEAK', 'AUTH_FAILURE', 'NETWORK_DISRUPTION', 'UNHANDLED_EXCEPTION'];
-        const validSeverities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
-        if (validTypes.includes(parsed.errorType) && validSeverities.includes(parsed.severity)) {
-          return {
-            errorType: parsed.errorType,
-            severity: parsed.severity,
-            filePath: parsed.filePath || 'unknown',
-            lineNumber: parseInt(parsed.lineNumber, 10) || 0,
-            summary: parsed.summary || '',
-            usedFallback: false,
-          };
-        }
-      }
+      return {
+        ...data,
+        usedFallback: false,
+        modelUsed,
+        repaired,
+      };
     } catch (err) {
+      if (isAbortError(err, signal)) throw err;
       console.warn('[ParserAgent] LLM call failed, using rule-based fallback:', err.message);
     }
   }
 
-  // Fallback path (spec §2.3)
-  console.log('[ParserAgent] Using rule-based fallback parser.');
   return ruleBasedParse(rawLog);
 };
 
-module.exports = { parseLog, ruleBasedParse };
+module.exports = { parseLog, ruleBasedParse, extractLocationFromStack, SEVERITY_MAP };

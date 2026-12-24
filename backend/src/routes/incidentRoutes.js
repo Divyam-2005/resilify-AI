@@ -1,34 +1,56 @@
 ﻿/**
- * Resilify AI - Incident Routes
+ * Resilify AI - Incident Routes (v2)
+ * Uses Zod validation middleware, SSE streaming, cancellation, and public crash presets.
  */
+'use strict';
+
 const express = require('express');
-const { body } = require('express-validator');
 const {
+  getIncidentPresets,
   getIncidents,
   analyzeIncident,
+  streamAnalyzeIncident,
+  cancelIncidentPipeline,
   getIncidentById,
   updateIncidentStatus,
   deleteIncident,
   verifyIncidentPatch,
 } = require('../controllers/incidentController');
 const { protect } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const {
+  analyzeIncidentSchema,
+  updateStatusSchema,
+  verifyPatchSchema,
+  incidentListQuerySchema,
+  objectIdParamSchema,
+} = require('../validation/schemas');
 
 const router = express.Router();
 
-// All incident routes require authentication
+// Public endpoint: 3 realistic crash log presets (Null Pointer, DB Pool Exhaustion, Async Race Condition)
+router.get('/presets', getIncidentPresets);
+
+// All routes below require JWT authentication
 router.use(protect);
 
-// ---- Analyze log (core AI pipeline) ----
-const analyzeValidators = [
-  body('rawLog').trim().notEmpty().withMessage('Raw log input is required'),
-  body('serviceName').trim().notEmpty().withMessage('Service name is required'),
-];
-
-router.get('/', getIncidents);
-router.post('/analyze', analyzeValidators, analyzeIncident);
-router.get('/:id', getIncidentById);
-router.patch('/:id/status', updateIncidentStatus);
-router.delete('/:id', deleteIncident);
-router.post('/:id/verify', verifyIncidentPatch);
+router.get('/', validate(incidentListQuerySchema, 'query'), getIncidents);
+router.post('/analyze', validate(analyzeIncidentSchema, 'body'), analyzeIncident);
+router.post('/analyze/stream', validate(analyzeIncidentSchema, 'body'), streamAnalyzeIncident);
+router.post('/:id/cancel', validate(objectIdParamSchema, 'params'), cancelIncidentPipeline);
+router.get('/:id', validate(objectIdParamSchema, 'params'), getIncidentById);
+router.patch(
+  '/:id/status',
+  validate(objectIdParamSchema, 'params'),
+  validate(updateStatusSchema, 'body'),
+  updateIncidentStatus
+);
+router.delete('/:id', validate(objectIdParamSchema, 'params'), deleteIncident);
+router.post(
+  '/:id/verify',
+  validate(objectIdParamSchema, 'params'),
+  validate(verifyPatchSchema, 'body'),
+  verifyIncidentPatch
+);
 
 module.exports = router;

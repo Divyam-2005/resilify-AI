@@ -1,102 +1,266 @@
 ﻿/**
- * Resilify AI - Patch Synthesis Agent (Phase 2 - Full Implementation)
+ * Resilify AI - Patch Synthesis Agent (Stage 3, v2)
  *
- * Prompts qwen2.5-coder to generate a clean, safe code fix.
- * Support streaming via Socket.IO directly to the frontend.
+ * Streams incremental token deltas via `onDelta` (for SSE `llm:token`),
+ * validates structured JSON output with Zod (`patchOutputSchema`),
+ * runs 1 targeted JSON-repair retry if malformed, and falls back to
+ * error-type-aware syntactically valid JS patches when Ollama is offline.
  */
-
 'use strict';
 
-const { streamCompletion } = require('../services/localAiService');
+const {
+  streamCompletion,
+  repairJSONWithModel,
+  extractJSON,
+  isAbortError,
+} = require('../services/localAiService');
+const { patchOutputSchema } = require('../validation/schemas');
 
-const SYSTEM_PROMPT = `You are a world-class SRE agent and software patch developer.
-Analyze the incident root cause and the stack trace.
-Produce a code-level patch.
-You MUST output your response in this exact block-tag format:
+const PATCH_SCHEMA_HINT = `{
+  "originalCode": "short snippet of the failing JavaScript code",
+  "proposedPatch": "clean, syntactically valid JavaScript code fixing the root cause",
+  "verificationCommands": ["sandbox:verify", "node --check"]
+}`;
 
-[ORIGINAL_CODE]
-// Paste the original broken code here. Keep it short.
-[PROPOSED_PATCH]
-// Paste the suggested fixed code here. Keep it clean and safe.
-[VERIFICATION]
-// Provide one or more terminal commands to verify the patch, one command per line.
+const PATCH_SYSTEM_PROMPT = `You are a world-class SRE agent and backend Node.js engineer.
+Analyze the root cause and stack trace, then synthesize a clean, syntactically valid JavaScript patch.
+You MUST output ONLY a valid JSON object matching this exact schema:
+
+${PATCH_SCHEMA_HINT}
 
 Rules:
-- Make sure to use the exact labels: [ORIGINAL_CODE], [PROPOSED_PATCH], and [VERIFICATION].
-- Do not add conversational intro or outro text outside these tags.
-- The proposed patch should specifically resolve the identified error.`;
+- Respond with ONLY the JSON object. No markdown fences around the JSON, no preamble or outro.
+- Both originalCode and proposedPatch must be valid JavaScript snippets (escape newlines as \\n inside JSON strings).
+- verificationCommands must be a non-empty array of short verification commands (prefer "sandbox:verify" and "node --check").`;
 
-/**
- * Fallback patch synthesis when LLM is offline or fails.
- */
-const ruleBasedPatch = (rcaResult, rawLog) => {
-  return {
-    originalCode: `// Original code could not be loaded. Refer to raw stack trace.\n// Line containing error details: ${rcaResult.rootCause}`,
-    proposedPatch: `// Fallback Resolution Path:\n// Please verify your environment configurations.\n// Check MONGODB_URI/JWT_SECRET values in your .env file.`,
-    verificationCommands: ['npm run test', 'node -v'],
-    usedFallback: true,
-  };
+const stripCodeFences = (code) => {
+  if (!code || typeof code !== 'string') return '';
+  return code
+    .replace(/^```[a-zA-Z0-9_-]*\r?\n?/, '')
+    .replace(/\r?\n?```$/, '')
+    .trim();
 };
 
 /**
- * Parse the structured output from the LLM.
+ * Legacy block-tag fallback extractor in case a small quantized model emits
+ * [ORIGINAL_CODE] / [PROPOSED_PATCH] / [VERIFICATION] instead of JSON.
  */
-const parsePatchResponse = (text) => {
+const parseLegacyTagBlocks = (text) => {
+  if (!text || !/\[ORIGINAL_CODE\]/i.test(text) || !/\[PROPOSED_PATCH\]/i.test(text)) {
+    return null;
+  }
+
   const originalMatch = text.match(/\[ORIGINAL_CODE\]\s*([\s\S]*?)(?=\[PROPOSED_PATCH\]|$)/i);
   const patchMatch = text.match(/\[PROPOSED_PATCH\]\s*([\s\S]*?)(?=\[VERIFICATION\]|$)/i);
   const verificationMatch = text.match(/\[VERIFICATION\]\s*([\s\S]*)$/i);
 
-  const originalCode = originalMatch ? originalMatch[1].trim() : '// Original code section not found.';
-  const proposedPatch = patchMatch ? patchMatch[1].trim() : '// Proposed patch section not found.';
-  
-  const verificationText = verificationMatch ? verificationMatch[1].trim() : 'npm test';
-  const verificationCommands = verificationText
-    .split('\n')
-    .map(cmd => cmd.replace(/^\/\//, '').trim())
-    .filter(cmd => cmd.length > 0);
+  const originalCode = stripCodeFences(originalMatch ? originalMatch[1] : '');
+  const proposedPatch = stripCodeFences(patchMatch ? patchMatch[1] : '');
+  const verificationRaw = verificationMatch ? verificationMatch[1].trim() : '';
 
-  return { originalCode, proposedPatch, verificationCommands };
+  const verificationCommands = verificationRaw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^(\/\/|#|\$)\s*/, '').trim())
+    .filter((line) => line.length > 0);
+
+  return {
+    originalCode,
+    proposedPatch,
+    verificationCommands: verificationCommands.length > 0 ? verificationCommands : ['sandbox:verify'],
+  };
+};
+
+const normalizePatchPayload = (parsed) => ({
+  originalCode: stripCodeFences(parsed.originalCode),
+  proposedPatch: stripCodeFences(parsed.proposedPatch),
+  verificationCommands: (parsed.verificationCommands || ['sandbox:verify'])
+    .map((cmd) => cmd.replace(/^(\/\/|#|\$)\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, 5),
+});
+
+/**
+ * Contextual, syntactically valid fallback patches per error type.
+ */
+const ruleBasedPatch = (parsedData = {}, rcaResult = {}) => {
+  const errorType = parsedData.errorType || 'UNHANDLED_EXCEPTION';
+
+  const FALLBACK_SNIPPETS = {
+    DATABASE_TIMEOUT: {
+      originalCode: `async function queryRecords(Model, filter) {
+  return Model.find(filter).exec();
+}`,
+      proposedPatch: `async function queryRecords(Model, filter, { limit = 50, maxTimeMs = 3000 } = {}) {
+  const boundedLimit = Math.min(Math.max(1, Number(limit) || 50), 200);
+  return Model.find(filter)
+    .limit(boundedLimit)
+    .maxTimeMS(maxTimeMs)
+    .lean()
+    .exec();
+}`,
+    },
+    AUTH_FAILURE: {
+      originalCode: `function verifyRequestToken(jwt, authHeader, secret) {
+  const token = authHeader.split(' ')[1];
+  return jwt.verify(token, secret);
+}`,
+      proposedPatch: `function verifyRequestToken(jwt, authHeader, secret) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    throw new Error('AUTH_MISSING_TOKEN: Bearer token is required');
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token || !secret) {
+    throw new Error('AUTH_INVALID_CONFIG: Token and JWT secret are required');
+  }
+  return jwt.verify(token, secret);
+}`,
+    },
+    MEMORY_LEAK: {
+      originalCode: `const cache = new Map();
+function cacheResult(key, value) {
+  cache.set(key, value);
+  return value;
+}`,
+      proposedPatch: `const MAX_CACHE_ENTRIES = 500;
+const cache = new Map();
+function cacheResult(key, value) {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    cache.delete(oldestKey);
+  }
+  cache.set(key, value);
+  return value;
+}`,
+    },
+    NETWORK_DISRUPTION: {
+      originalCode: `async function fetchUpstream(url) {
+  const res = await fetch(url);
+  return res.json();
+}`,
+      proposedPatch: `async function fetchUpstream(url, { timeoutMs = 5000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(\`UPSTREAM_HTTP_ERROR: status \${res.status}\`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}`,
+    },
+  };
+
+  const selected = FALLBACK_SNIPPETS[errorType] || {
+    originalCode: `async function executeHandler(input, service) {
+  // Failing path: ${String(rcaResult.affectedFunction || 'handler').replace(/\r?\n/g, ' ')}
+  return service.process(input.payload.id);
+}`,
+    proposedPatch: `async function executeHandler(input, service) {
+  const id = input?.payload?.id;
+  if (!id) {
+    throw new Error('VALIDATION_ERROR: input.payload.id is required');
+  }
+  return service.process(id);
+}`,
+  };
+
+  return {
+    originalCode: selected.originalCode,
+    proposedPatch: selected.proposedPatch,
+    verificationCommands: ['sandbox:verify', 'node --check'],
+    usedFallback: true,
+    modelUsed: 'rule-based-fallback',
+    repaired: false,
+  };
 };
 
 /**
- * synthesizePatch
- * Main entry point.
+ * Main Patch Synthesis stage entry point.
  */
-const synthesizePatch = async ({ rcaResult, rawLog, llmOnline = true, io, socketRoom }) => {
+const synthesizePatch = async ({
+  parsedData,
+  rcaResult,
+  rawLog,
+  llmOnline = true,
+  model,
+  onDelta,
+  signal,
+}) => {
   if (llmOnline) {
     try {
-      const userPrompt = `Root Cause: ${rcaResult.rootCause}
+      const userPrompt = `Error Type: ${parsedData?.errorType || 'UNHANDLED_EXCEPTION'}
+File: ${parsedData?.filePath || 'unknown'}:${parsedData?.lineNumber || 0}
+Root Cause: ${rcaResult.rootCause}
 Affected Function: ${rcaResult.affectedFunction}
-Fix Hint: ${rcaResult.fixHint || 'Check input validation and environment configs'}
+Fix Hint: ${rcaResult.fixHint || 'Add defensive validation and safe error handling'}
 
 Raw Stack Trace:
 ${rawLog.slice(0, 1500)}
 
-Synthesize the original broken code, proposed patch, and verification commands.`;
+Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.`;
 
-      // Use streamCompletion so frontend gets real-time tokens
-      const fullText = await streamCompletion({
-        systemPrompt: SYSTEM_PROMPT,
+      const streamed = await streamCompletion({
+        systemPrompt: PATCH_SYSTEM_PROMPT,
         userPrompt,
+        model,
         maxTokens: 1024,
         temperature: 0.2,
-        io,
-        socketRoom,
-        socketEvent: 'agent:patch:chunk',
+        onDelta,
+        signal,
       });
 
-      const parsed = parsePatchResponse(fullText);
-      return {
-        ...parsed,
-        usedFallback: false,
-      };
+      // 1. Validate primary JSON (or legacy tag-block format) against Zod schema
+      const candidateObj = extractJSON(streamed.text) || parseLegacyTagBlocks(streamed.text);
+      const firstCheck = candidateObj ? patchOutputSchema.safeParse(normalizePatchPayload(candidateObj)) : null;
+
+      if (firstCheck && firstCheck.success) {
+        return {
+          ...firstCheck.data,
+          usedFallback: false,
+          modelUsed: streamed.modelUsed,
+          repaired: false,
+        };
+      }
+
+      // 2. Single targeted JSON-repair retry
+      const issueSummary = firstCheck
+        ? firstCheck.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ')
+        : 'Streamed output did not contain a valid JSON patch object.';
+
+      console.warn(`[PatchAgent] Structured patch validation failed (${issueSummary}); running single targeted repair retry.`);
+
+      const repairedResp = await repairJSONWithModel({
+        invalidText: streamed.text,
+        validationErrors: issueSummary,
+        schemaHint: PATCH_SCHEMA_HINT,
+        model: streamed.modelUsed,
+        maxTokens: 1024,
+        signal,
+      });
+
+      const repairedObj = extractJSON(repairedResp.text) || parseLegacyTagBlocks(repairedResp.text);
+      const secondCheck = repairedObj ? patchOutputSchema.safeParse(normalizePatchPayload(repairedObj)) : null;
+
+      if (secondCheck && secondCheck.success) {
+        return {
+          ...secondCheck.data,
+          usedFallback: false,
+          modelUsed: repairedResp.modelUsed,
+          repaired: true,
+        };
+      }
+
+      console.warn('[PatchAgent] Repair retry still failed Zod validation; using fallback patch.');
     } catch (err) {
-      console.warn('[PatchAgent] LLM streaming call failed, using rule-based fallback:', err.message);
+      if (isAbortError(err, signal)) throw err;
+      console.warn('[PatchAgent] LLM streaming failed, using rule-based fallback:', err.message);
     }
   }
 
-  console.log('[PatchAgent] Using rule-based fallback patch synthesis.');
-  return ruleBasedPatch(rcaResult, rawLog);
+  return ruleBasedPatch(parsedData, rcaResult);
 };
 
-module.exports = { synthesizePatch, parsePatchResponse };
+module.exports = { synthesizePatch, ruleBasedPatch, parseLegacyTagBlocks, stripCodeFences };

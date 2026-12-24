@@ -1,74 +1,92 @@
 ﻿/**
- * Resilify AI - Root Cause Analysis (RCA) Agent (Phase 2 - Full Implementation)
+ * Resilify AI - Root Cause Analysis (RCA) Agent (Stage 2, v2)
  *
- * Analyzes stack trace frames against parsed error data to identify:
- *   - The exact file, function, and line number of the failure
- *   - The underlying code-level cause
- *   - A confidence score (0-100%)
- *
- * Strategy:
- *   1. Build a structured prompt from parsedData + raw log
- *   2. Call LLM for deep analysis
- *   3. Fall back to rule-based heuristic if LLM fails
+ * Uses Zod-validated structured JSON output with single targeted JSON-repair retry,
+ * AbortSignal cancellation, and error-specific deterministic fallbacks.
  */
-
 'use strict';
 
-const { generateCompletion, extractJSON } = require('../services/localAiService');
+const { generateStructuredJSON, isAbortError } = require('../services/localAiService');
+const { rcaOutputSchema } = require('../validation/schemas');
 
-// ─── Rule-based fallback RCA ──────────────────────────────────────────────────
+const FALLBACK_RCA_MAP = {
+  DATABASE_TIMEOUT: {
+    rootCause:
+      'Database connection pool exhausted or server selection timed out. Likely causes: saturated maxPoolSize under load, missing query indexes/maxTimeMS, paused cluster, or network timeout.',
+    fixHint: 'Bound queries with limit() + maxTimeMS(), tune maxPoolSize, and guard against overlapping background batches.',
+  },
+  MEMORY_LEAK: {
+    rootCause:
+      'Node.js process exhausted V8 heap memory. Likely causes: unbounded in-memory caches, unclosed streams/cursors, or accumulating event listeners.',
+    fixHint: 'Replace unbounded caches with bounded LRU stores and ensure streams/listeners are disposed in finally blocks.',
+  },
+  AUTH_FAILURE: {
+    rootCause:
+      'JWT verification failed due to an expired token, invalid signature, or malformed Authorization header.',
+    fixHint: 'Handle TokenExpiredError gracefully with refresh-token flow and verify JWT_SECRET consistency across services.',
+  },
+  SYNTAX_ERROR: {
+    rootCause:
+      'JavaScript syntax or runtime type error occurred during execution, likely from invalid invocation or malformed module syntax.',
+    fixHint: 'Validate symbol imports/types and verify the affected module with `node --check` before deploying.',
+  },
+  NETWORK_DISRUPTION: {
+    rootCause:
+      'Upstream TCP/HTTP connectivity failed (connection refused, DNS error, or premature socket reset).',
+    fixHint: 'Add bounded retry with exponential backoff, explicit request timeouts, and circuit-breaker error handling.',
+  },
+  UNHANDLED_EXCEPTION: {
+    rootCause:
+      'An unhandled exception or rejected promise terminated the request path due to missing null/boundary checks or concurrent state mutation.',
+    fixHint: 'Add defensive input validation, optional chaining guards, and explicit async error boundaries.',
+  },
+};
 
-const FALLBACK_CAUSES = {
-  DATABASE_TIMEOUT:    'MongoDB Atlas connection timed out. Possible causes: Atlas cluster is paused, IP whitelist mismatch, or incorrect MONGODB_URI credentials.',
-  MEMORY_LEAK:         'Node.js process exhausted heap memory. Possible causes: accumulating event listeners, uncleared intervals/timers, or large in-memory caches.',
-  AUTH_FAILURE:        'JWT validation failed. Possible causes: expired token, mismatched JWT_SECRET between signing and verification, or token transmitted incorrectly in Authorization header.',
-  SYNTAX_ERROR:        'JavaScript syntax or runtime type error detected. Possible causes: undefined variable access, incorrect destructuring, or missing async/await.',
-  NETWORK_DISRUPTION:  'Network connectivity failure. Possible causes: target service is down, DNS resolution failure, or firewall blocking the connection.',
-  UNHANDLED_EXCEPTION: 'An unhandled promise rejection or uncaught exception crashed the process. The root cause requires inspecting the specific error message and stack frames.',
+const extractFunctionName = (rawLog) => {
+  const fnMatch = rawLog.match(/at\s+(?:async\s+)?([^\s(]+)\s+\(/);
+  if (fnMatch) return fnMatch[1];
+  return 'unknown';
 };
 
 const ruleBasedRCA = (parsedData, rawLog) => {
-  const cause = FALLBACK_CAUSES[parsedData.errorType] || 'Unable to determine root cause automatically.';
-  // Extract first meaningful stack frame
-  const frameMatch = rawLog.match(/at\s+(\S+)\s+\((.+?):(\d+):\d+\)/);
-  const functionName = frameMatch ? frameMatch[1] : 'unknown';
+  const fallback = FALLBACK_RCA_MAP[parsedData.errorType] || {
+    rootCause: 'Unable to determine root cause automatically; inspect the top application stack frame.',
+    fixHint: 'Inspect inputs and state transitions at the failing line.',
+  };
 
   return {
-    rootCause: cause,
-    affectedFunction: functionName,
-    confidenceScore: 42, // Rule-based = lower confidence
+    rootCause: fallback.rootCause,
+    affectedFunction: extractFunctionName(rawLog),
+    confidenceScore: 48,
+    fixHint: fallback.fixHint,
     usedFallback: true,
+    modelUsed: 'rule-based-fallback',
+    repaired: false,
   };
 };
 
-// ─── LLM-powered RCA ─────────────────────────────────────────────────────────
+const RCA_SCHEMA_HINT = `{
+  "rootCause": "2-4 sentence explanation of exactly why this error occurred and what code path triggered it",
+  "affectedFunction": "function or method name where the failure originated",
+  "confidenceScore": 85,
+  "fixHint": "one-line actionable remediation hint for the developer"
+}`;
 
-const buildRCASystemPrompt = () => `You are an expert Node.js / Express SRE engineer performing root cause analysis.
+const RCA_SYSTEM_PROMPT = `You are an expert Node.js / Express SRE engineer performing root cause analysis.
 Given a parsed error classification and the raw stack trace, identify the precise root cause.
-Return ONLY a valid JSON object with no surrounding text:
+Return ONLY a valid JSON object matching this exact schema:
 
-{
-  "rootCause": "<2-4 sentence explanation of exactly why this error occurred and what code path triggered it>",
-  "affectedFunction": "<function or module name where the failure originated>",
-  "confidenceScore": <integer 0-100 representing how certain you are>,
-  "fixHint": "<one-line actionable hint for the developer>"
-}
+${RCA_SCHEMA_HINT}
 
 Guidelines:
-- Be specific about file paths, function names, and configuration issues from the stack trace.
-- confidenceScore: 85-100 = definitive cause identified. 60-84 = likely cause. Below 60 = uncertain.
-- Keep rootCause under 300 characters.`;
+- Respond with ONLY the JSON object. No explanations, no markdown fences, no preamble.
+- Be specific about file paths, function names, and state/configuration issues from the stack trace.
+- confidenceScore: 85-100 = definitive cause identified. 60-84 = likely cause. Below 60 = uncertain.`;
 
 /**
- * analyzeRootCause
- * Main entry point. Uses LLM with rule-based fallback.
- *
- * @param {object}  parsedData  - Output from parserAgent.parseLog()
- * @param {string}  rawLog      - Original raw stack trace
- * @param {boolean} llmOnline   - Whether LLM health check passed
- * @returns {Promise<object>}
+ * Main Root Cause Analysis stage entry point.
  */
-const analyzeRootCause = async (parsedData, rawLog, llmOnline = true) => {
+const analyzeRootCause = async (parsedData, rawLog, { llmOnline = true, model, signal } = {}) => {
   if (llmOnline) {
     try {
       const userPrompt = `Error Classification:
@@ -80,32 +98,32 @@ const analyzeRootCause = async (parsedData, rawLog, llmOnline = true) => {
 Raw Stack Trace:
 ${rawLog.slice(0, 2500)}
 
-Perform root cause analysis and return JSON.`;
+Perform root cause analysis and return ONLY valid JSON.`;
 
-      const response = await generateCompletion({
-        systemPrompt: buildRCASystemPrompt(),
+      const { data, modelUsed, repaired } = await generateStructuredJSON({
+        systemPrompt: RCA_SYSTEM_PROMPT,
         userPrompt,
-        maxTokens: 400,
+        schema: rcaOutputSchema,
+        schemaHint: RCA_SCHEMA_HINT,
+        model,
+        maxTokens: 450,
         temperature: 0.1,
+        signal,
       });
 
-      const parsed = extractJSON(response);
-      if (parsed && parsed.rootCause && typeof parsed.confidenceScore === 'number') {
-        return {
-          rootCause: parsed.rootCause,
-          affectedFunction: parsed.affectedFunction || 'unknown',
-          confidenceScore: Math.min(100, Math.max(0, parsed.confidenceScore)),
-          fixHint: parsed.fixHint || '',
-          usedFallback: false,
-        };
-      }
+      return {
+        ...data,
+        usedFallback: false,
+        modelUsed,
+        repaired,
+      };
     } catch (err) {
+      if (isAbortError(err, signal)) throw err;
       console.warn('[RCAAgent] LLM call failed, using rule-based fallback:', err.message);
     }
   }
 
-  console.log('[RCAAgent] Using rule-based fallback RCA.');
   return ruleBasedRCA(parsedData, rawLog);
 };
 
-module.exports = { analyzeRootCause };
+module.exports = { analyzeRootCause, ruleBasedRCA };

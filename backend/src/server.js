@@ -1,45 +1,54 @@
 ﻿/**
- * Resilify AI - Express Server Entry Point
- * Phase 1: Core server setup with MongoDB, Socket.IO, security middleware
+ * Resilify AI - Express Server Entry Point (v2)
+ * Socket.IO removed in favor of native HTTP Server-Sent Events (SSE).
  */
+'use strict';
+
 require('dotenv').config();
 const http = require('http');
+const mongoose = require('mongoose');
 const app = require('./app');
 const { connectDB } = require('./config/db');
-const { initSocket } = require('./config/socket');
 const { validateEnv } = require('./config/env');
+const { getOllamaOpenAIBaseUrl, getConfiguredModel } = require('./services/localAiService');
 
-// ---- Validate required environment variables on startup ----
 validateEnv();
 
-const PORT = process.env.PORT || 5000;
-
-// ---- Create HTTP server (required for Socket.IO) ----
+const PORT = parseInt(process.env.PORT, 10) || 5000;
 const server = http.createServer(app);
 
-// ---- Initialize Socket.IO ----
-initSocket(server);
+// Keep connections alive long enough for local CPU-bound SSE streams
+server.keepAliveTimeout = 120000;
+server.headersTimeout = 125000;
 
-// ---- Connect to MongoDB Atlas, then start server ----
 connectDB()
-  .then(() => {
+  .then((dbResult) => {
     server.listen(PORT, () => {
-      console.log(`\n🚀 Resilify AI Backend running on port ${PORT}`);
+      console.log(`\n🚀 Resilify AI Backend v2 running on port ${PORT}`);
       console.log(`   Mode:        ${process.env.NODE_ENV}`);
-      console.log(`   LLM Target:  ${process.env.LLM_BASE_URL}`);
-      console.log(`   Model:       ${process.env.LLM_MODEL}\n`);
+      console.log(`   Streaming:   Server-Sent Events (SSE)`);
+      console.log(`   MongoDB:     ${dbResult.connected ? `connected (${dbResult.host})` : `degraded (${dbResult.reason})`}`);
+      console.log(`   Ollama API:  ${getOllamaOpenAIBaseUrl()}`);
+      console.log(`   Model:       ${getConfiguredModel()}\n`);
     });
   })
   .catch((err) => {
-    console.error('❌ Failed to connect to MongoDB. Server not started.', err);
+    console.error('❌ Failed to start Resilify AI Backend:', err);
     process.exit(1);
   });
 
-// ---- Graceful shutdown ----
-process.on('SIGTERM', () => {
-  console.log('SIGTERM received. Shutting down gracefully...');
-  server.close(() => {
+const shutdown = (signalName) => {
+  console.log(`${signalName} received. Shutting down gracefully...`);
+  server.close(async () => {
+    try {
+      await mongoose.connection.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
     console.log('HTTP server closed.');
     process.exit(0);
   });
-});
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

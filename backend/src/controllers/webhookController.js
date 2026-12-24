@@ -1,118 +1,142 @@
 /**
- * Resilify AI - Webhook Controller (Phase 4)
- * Ingests external crash/alert payloads, extracts service & stack,
- * triggers 4-stage AI diagnostics, and returns persistent results.
+ * Resilify AI - Webhook Controller (v2)
+ * Hardened secret verification (timingSafeEqual), AbortController wiring,
+ * and zero Socket.IO dependency.
  */
+'use strict';
+
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const AppError = require('../utils/AppError');
 const { runPipeline } = require('../services/incidentService');
+const { createAbortError } = require('../services/localAiService');
+
+const secretsEqual = (expected, provided) => {
+  if (typeof expected !== 'string' || typeof provided !== 'string') return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+};
 
 /**
  * POST /api/webhooks - Ingest external alert/crash payload
  */
 const processWebhook = async (req, res, next) => {
+  const controller = new AbortController();
+  const onDisconnect = () => {
+    if (!res.writableEnded && !controller.signal.aborted) {
+      controller.abort(createAbortError('Webhook caller disconnected'));
+    }
+  };
+  req.on('aborted', onDisconnect);
+  res.on('close', onDisconnect);
+
   try {
-    // 1. Security Check: Validate webhook secret if defined in .env
     const expectedSecret = process.env.WEBHOOK_SECRET;
     if (expectedSecret) {
       const providedSecret =
         req.headers['x-webhook-secret'] ||
         req.query.secret ||
-        req.body.secret;
+        (req.body && req.body.secret);
 
-      if (!providedSecret || providedSecret !== expectedSecret) {
-        return res.status(401).json({
-          success: false,
-          message: 'Unauthorized - invalid or missing webhook secret.',
-        });
+      if (!providedSecret || !secretsEqual(expectedSecret, String(providedSecret))) {
+        return next(
+          new AppError('Unauthorized — invalid or missing webhook secret.', 401, 'WEBHOOK_UNAUTHORIZED')
+        );
       }
-    } else {
-      console.warn(
-        '[WebhookController] Warning: WEBHOOK_SECRET is not configured in .env. Webhook is publicly accessible.'
+    }
+
+    const body = req.body || {};
+    const serviceName = String(
+      body.serviceName ||
+        body.service ||
+        body.app ||
+        body.appName ||
+        body.application ||
+        body.microservice ||
+        ''
+    ).trim();
+
+    const rawLog =
+      body.rawLog ||
+      body.log ||
+      body.stack ||
+      body.stackTrace ||
+      body.stack_trace ||
+      body.message ||
+      body.error ||
+      (typeof req.body === 'string' ? req.body : '');
+
+    if (!rawLog || String(rawLog).trim().length < 5) {
+      return next(
+        new AppError(
+          'Could not extract a valid raw log or stack trace from webhook payload.',
+          400,
+          'VALIDATION_ERROR',
+          { field: 'rawLog' }
+        )
       );
     }
 
-    // 2. Payload Extraction: Flexibly extract microservice name and log/stack trace
-    const serviceName =
-      req.body.serviceName ||
-      req.body.service ||
-      req.body.app ||
-      req.body.appName ||
-      req.body.application ||
-      req.body.microservice;
-
-    const rawLog =
-      req.body.rawLog ||
-      req.body.log ||
-      req.body.stack ||
-      req.body.stackTrace ||
-      req.body.stack_trace ||
-      req.body.message ||
-      req.body.error ||
-      (typeof req.body === 'string' ? req.body : null);
-
-    // Validate presence of required data
-    if (!rawLog) {
-      return res.status(400).json({
-        success: false,
-        message: 'Bad Request - could not extract raw log or stack trace from payload.',
-      });
-    }
-
     if (!serviceName) {
-      return res.status(400).json({
-        success: false,
-        message: 'Bad Request - could not extract microservice name from payload.',
-      });
+      return next(
+        new AppError(
+          'Could not extract microservice name from webhook payload.',
+          400,
+          'VALIDATION_ERROR',
+          { field: 'serviceName' }
+        )
+      );
     }
 
-    // 3. User Association: Incidents require a valid userId (MongoDB ForeignKey)
-    const reqUserId = req.body.userId || req.query.userId || req.headers['x-user-id'];
+    const reqUserId = body.userId || req.query.userId || req.headers['x-user-id'];
     let user = null;
 
     if (reqUserId) {
-      try {
-        user = await User.findById(reqUserId);
-      } catch (err) {
-        // Continue and try fallback
+      if (!mongoose.Types.ObjectId.isValid(String(reqUserId))) {
+        return next(new AppError('Invalid userId supplied to webhook.', 400, 'INVALID_ID'));
       }
-    }
-
-    if (!user) {
-      // Fallback: find the first developer or admin user in the database
+      user = await User.findById(reqUserId);
+      if (!user) {
+        return next(new AppError('Specified webhook userId does not exist.', 404, 'USER_NOT_FOUND'));
+      }
+    } else {
       user = await User.findOne();
     }
 
     if (!user) {
-      return res.status(500).json({
-        success: false,
-        message: 'Server Error - no developer account exists in the database. Please register a user first.',
-      });
+      return next(
+        new AppError(
+          'No developer account exists in the database. Register a user first.',
+          503,
+          'NO_OWNER_USER'
+        )
+      );
     }
 
-    // 4. Diagnostic Pipeline: Trigger the 4-stage AI diagnostic engine
-    console.log(`[WebhookController] Ingesting alert for ${serviceName}. Resolving user ${user.email}.`);
-    
-    // Optional socket room for streaming updates if the client connected beforehand
-    const socketRoom = req.headers['x-socket-room'] || req.body.socketRoom || req.query.socketRoom;
-
     const incident = await runPipeline({
-      rawLog,
+      rawLog: String(rawLog),
       serviceName,
       userId: user._id,
-      tempRoom: socketRoom,
+      model: typeof body.model === 'string' ? body.model : undefined,
+      demoMode: Boolean(body.demoMode),
+      runSandbox: body.runSandbox !== false,
+      signal: controller.signal,
     });
 
-    // 5. Response
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
-      message: 'Ingestion and AI diagnostics completed successfully.',
+      message: 'Webhook ingested and AI diagnostics completed.',
       data: incident,
     });
   } catch (error) {
-    next(error);
+    return next(error);
+  } finally {
+    req.off('aborted', onDisconnect);
+    res.off('close', onDisconnect);
   }
 };
 
-module.exports = {
-  processWebhook,
-};
+module.exports = { processWebhook };

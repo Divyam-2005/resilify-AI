@@ -1,23 +1,21 @@
 ﻿/**
- * Resilify AI - Auth Controller
- * Handles register, login, and profile endpoints.
- * Uses express-validator for input validation (spec section 8).
+ * Resilify AI - Auth Controller (v2)
+ * Uses Zod request validation middleware and standardized AppError responses.
  */
-const jwt = require('jsonwebtoken');
-const { validationResult } = require('express-validator');
-const User = require('../models/User');
+'use strict';
 
-// ---- Helper: Generate JWT ----
-const signToken = (userId) => {
-  return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+const AppError = require('../utils/AppError');
+
+const signToken = (userId) =>
+  jwt.sign({ id: userId }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   });
-};
 
-// ---- Helper: Send token response ----
 const sendTokenResponse = (user, statusCode, res) => {
   const token = signToken(user._id);
-  res.status(statusCode).json({
+  return res.status(statusCode).json({
     success: true,
     token,
     user: {
@@ -34,17 +32,12 @@ const sendTokenResponse = (user, statusCode, res) => {
  * POST /api/auth/register
  */
 const register = async (req, res, next) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ success: false, errors: errors.array() });
-  }
-
   try {
     const { name, email, password } = req.body;
     const user = await User.create({ name, email, password });
-    sendTokenResponse(user, 201, res);
+    return sendTokenResponse(user, 201, res);
   } catch (error) {
-    next(error);
+    return next(error);
   }
 };
 
@@ -52,45 +45,32 @@ const register = async (req, res, next) => {
  * POST /api/auth/login
  */
 const login = async (req, res, next) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ success: false, errors: errors.array() });
-  }
-
   try {
     const { email, password } = req.body;
 
-    // Must explicitly select password since schema sets select: false
     const user = await User.findOne({ email }).select('+password');
     if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password.',
-      });
+      return next(new AppError('Invalid email or password.', 401, 'INVALID_CREDENTIALS'));
     }
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password.',
-      });
+      return next(new AppError('Invalid email or password.', 401, 'INVALID_CREDENTIALS'));
     }
 
-    sendTokenResponse(user, 200, res);
+    return sendTokenResponse(user, 200, res);
   } catch (error) {
-    next(error);
+    return next(error);
   }
 };
 
 /**
- * GET /api/auth/me - Protected route
+ * GET /api/auth/me
  */
-const getMe = async (req, res) => {
+const getMe = async (req, res) =>
   res.status(200).json({
     success: true,
     user: req.user,
   });
-};
 
 module.exports = { register, login, getMe };
