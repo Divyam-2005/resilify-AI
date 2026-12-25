@@ -137,10 +137,10 @@ export default function CommandPalette() {
         id: "nav-telemetry",
         group: "Navigation",
         label: "Telemetry Dashboard",
-        subtitle: "Resolution rates, severity & confidence metrics",
+        subtitle: "MTTD, sandbox pass rates, severity & stage latencies",
         icon: Activity,
-        keywords: "telemetry metrics dashboard stats",
-        action: () => router.push("/dashboard"),
+        keywords: "telemetry metrics dashboard stats observability",
+        action: () => router.push("/telemetry"),
       },
       {
         id: "nav-login",

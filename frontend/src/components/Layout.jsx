@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Navbar from "./Navbar";
 import MobileDrawer from "./MobileDrawer";
 import CommandPalette from "./CommandPalette";
+import ToastHost from "./ToastHost";
 import { useAppStore } from "../store/useAppStore";
 
 export default function Layout({ children }) {
@@ -52,6 +53,7 @@ export default function Layout({ children }) {
         returnFocusRef={mobileToggleRef}
       />
       <CommandPalette />
+      <ToastHost />
       <div className="flex-1 flex flex-col">{children}</div>
     </div>
   );

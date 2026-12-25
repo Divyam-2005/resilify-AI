@@ -14,6 +14,10 @@ const READY_STATE_LABELS = {
 };
 
 let listenersRegistered = false;
+let lastConnectError = null;
+
+const scrubUriSecrets = (msg) =>
+  String(msg || '').replace(/mongodb(?:\+srv)?:\/\/[^\s"'`]+/gi, 'mongodb***://***@***');
 
 const registerConnectionListeners = () => {
   if (listenersRegistered) return;
@@ -41,23 +45,26 @@ const connectDB = async () => {
 
   const uri = process.env.MONGODB_URI;
   if (!uri) {
-    return { connected: false, reason: 'MONGODB_URI is not configured.' };
+    lastConnectError = 'MONGODB_URI is not configured.';
+    return { connected: false, reason: lastConnectError };
   }
 
   try {
     const conn = await mongoose.connect(uri, {
       maxPoolSize: 10,
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
     });
+    lastConnectError = null;
     console.log(`✅ MongoDB connected: ${conn.connection.host}`);
     return { connected: true, host: conn.connection.host };
   } catch (error) {
-    console.error('❌ MongoDB connection failed:', error.message);
+    lastConnectError = scrubUriSecrets(error.message);
+    console.error('❌ MongoDB connection failed:', lastConnectError);
     if (process.env.NODE_ENV === 'production') {
       throw error;
     }
-    return { connected: false, reason: error.message };
+    return { connected: false, reason: lastConnectError };
   }
 };
 
@@ -77,7 +84,9 @@ const getMongoHealth = async (timeoutMs = 2000) => {
       host: mongoose.connection.host || null,
       database: mongoose.connection.name || null,
       latencyMs: null,
-      error: process.env.MONGODB_URI ? 'Not connected to MongoDB.' : 'MONGODB_URI is not configured.',
+      error: process.env.MONGODB_URI
+        ? lastConnectError || 'Not connected to MongoDB.'
+        : 'MONGODB_URI is not configured.',
     };
   }
 

@@ -35,8 +35,8 @@ export const NAV_ITEMS = [
   },
   {
     label: "Telemetry",
-    href: "/dashboard",
-    match: (r) => r.pathname === "/dashboard",
+    href: "/telemetry",
+    match: (r) => r.pathname === "/telemetry" || r.pathname === "/dashboard",
   },
 ];
 
@@ -73,7 +73,6 @@ function QuietHealthDot() {
         onClick={() => setTooltipOpen((v) => !v)}
         onBlur={() => setTooltipOpen(false)}
         aria-label={`Runtime health: ${statusLabel}`}
-        title={`Runtime: ${statusLabel}`}
         className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:bg-ink-primary/[0.06] transition-colors"
       >
         <span className="relative flex h-1.5 w-1.5">
@@ -182,7 +181,7 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <Link
               href="/"
-              className="flex items-center rounded-md focus-visible:outline-none"
+              className="flex items-center rounded-md focus-visible:ring-2 focus-visible:ring-accent-secondary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
               aria-label="Resilify AI home"
             >
               <ResilifyLogo size={26} showWordmark isActive={activePipelineRunning} />

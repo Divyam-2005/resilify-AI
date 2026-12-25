@@ -21,6 +21,11 @@ const DEFAULTS = {
 };
 
 const validateEnv = () => {
+  // Normalize common MONGO_URI alias to MONGODB_URI if set
+  if (!process.env.MONGODB_URI && process.env.MONGO_URI) {
+    process.env.MONGODB_URI = process.env.MONGO_URI;
+  }
+
   for (const [key, value] of Object.entries(DEFAULTS)) {
     if (!process.env[key]) {
       process.env[key] = value;

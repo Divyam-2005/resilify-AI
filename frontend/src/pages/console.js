@@ -37,6 +37,7 @@ import LuminousHalo from "../components/LuminousHalo";
 import PipelineStepper, { PIPELINE_STAGE_DEFS } from "../components/PipelineStepper";
 import CodeDiffViewer from "../components/CodeDiffViewer";
 import SandboxTerminal from "../components/SandboxTerminal";
+import ErrorBoundary from "../components/ErrorBoundary";
 
 const MOBILE_TABS = [
   { id: "logs", label: "Logs", icon: Terminal },
@@ -208,6 +209,9 @@ export default function ConsolePage() {
   const systemHealth = useAppStore((s) => s.systemHealth);
   const setActivePipelineRunning = useAppStore((s) => s.setActivePipelineRunning);
   const setLastIncident = useAppStore((s) => s.setLastIncident);
+  const addToast = useAppStore((s) => s.addToast);
+  const demoNoticeShown = useAppStore((s) => s.demoNoticeShown);
+  const markDemoNoticeShown = useAppStore((s) => s.markDemoNoticeShown);
 
   const [rawLog, setRawLog] = useState("");
   const [serviceName, setServiceName] = useState("");
@@ -253,8 +257,17 @@ export default function ConsolePage() {
   useEffect(() => {
     if (ollamaOffline && !userToggledDemoRef.current) {
       setDemoMode(true);
+      if (!demoNoticeShown) {
+        markDemoNoticeShown();
+        addToast({
+          title: "Ollama offline — Demo Mode active",
+          description: "Streaming simulated 4-stage pipeline with real isolated sandbox checks.",
+          variant: "warn",
+          durationMs: 4800,
+        });
+      }
     }
-  }, [ollamaOffline]);
+  }, [ollamaOffline, demoNoticeShown, markDemoNoticeShown, addToast]);
 
   // Fetch presets if not already hydrated
   useEffect(() => {
@@ -329,6 +342,11 @@ export default function ConsolePage() {
     setAnalyzing(false);
     setActiveStage(null);
     setActivePipelineRunning(false);
+    addToast({
+      title: "Pipeline run cancelled",
+      description: "Aborted active SSE stream and released local inference.",
+      variant: "info",
+    });
   };
 
   const handleRunDiagnostics = async (e) => {
@@ -423,6 +441,13 @@ export default function ConsolePage() {
           onSandboxResult: (data) => {
             if (data?.result) {
               setSandboxResult(data.result);
+              addToast({
+                title: data.result.success
+                  ? "Sandbox verification passed"
+                  : "Sandbox verification failed",
+                description: data.result.message || `Exited with status ${data.result.exitCode}.`,
+                variant: data.result.success ? "success" : "error",
+              });
             }
           },
           onPipelineComplete: (data) => {
@@ -481,6 +506,13 @@ export default function ConsolePage() {
       const data = await verifyIncidentPatch(incidentId, command);
       if (data?.verification) {
         setSandboxResult(data.verification);
+        addToast({
+          title: data.verification.success
+            ? "Sandbox verification passed"
+            : "Sandbox verification failed",
+          description: data.verification.message || `Command exited with code ${data.verification.exitCode}.`,
+          variant: data.verification.success ? "success" : "error",
+        });
         setStages((prev) => ({
           ...prev,
           SANDBOX: {
@@ -537,7 +569,17 @@ export default function ConsolePage() {
           {/* Left: Docked LuminousHalo Orb + Live Status */}
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-full overflow-hidden border border-subtle flex-shrink-0 bg-canvas">
-              <LuminousHalo variant="orb" mode={orbMode} className="w-full h-full" />
+              <ErrorBoundary
+                compact
+                fallback={
+                  <div
+                    aria-hidden="true"
+                    className="w-full h-full rounded-full bg-gradient-to-tr from-accent-secondary/35 to-accent-primary/35"
+                  />
+                }
+              >
+                <LuminousHalo variant="orb" mode={orbMode} className="w-full h-full" />
+              </ErrorBoundary>
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -694,6 +736,11 @@ export default function ConsolePage() {
         </div>
 
         {/* ── Main 2-Column Split Workspace (Desktop) / Tabbed (Mobile) ────── */}
+        <ErrorBoundary
+          title="Console workspace interrupted"
+          description="An unexpected UI error occurred inside the diagnostic console."
+          onReset={resetRunState}
+        >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* LEFT COLUMN: Log Ingestion + Live 4-Stage Pipeline Stepper */}
           <div className="lg:col-span-5 space-y-6 min-w-0">
@@ -875,6 +922,7 @@ export default function ConsolePage() {
             </div>
           </div>
         </div>
+        </ErrorBoundary>
       </main>
     </>
   );

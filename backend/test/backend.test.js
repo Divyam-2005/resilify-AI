@@ -187,12 +187,15 @@ test('Live HTTP server: /api/system/health, /api/incidents/presets, /api/metrics
       ['null-pointer', 'db-pool-exhaustion', 'async-race-condition']
     );
 
-    // 3. GET /api/metrics (CommonJS metricsController wired cleanly)
+    // 3. GET /api/metrics (CommonJS metricsController wired cleanly with v2 telemetry fields)
     const metricsRes = await fetch(`${base}/api/metrics`);
     assert.equal(metricsRes.status, 200);
     const metrics = await metricsRes.json();
     assert.equal(metrics.success, true);
     assert.ok(metrics.metrics);
+    assert.equal(typeof metrics.metrics.sandboxVerificationRate, 'number');
+    assert.ok(metrics.metrics.avgStageLatencies);
+    assert.equal(metrics.metrics.resolutionTrend.length, 7);
 
     // 4. Standardized error shape on 404
     const notFoundRes = await fetch(`${base}/api/does-not-exist`);

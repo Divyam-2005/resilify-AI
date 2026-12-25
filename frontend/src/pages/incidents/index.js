@@ -283,7 +283,7 @@ export default function IncidentsPage() {
                 <SpotlightCard key={inc._id} className="transition-transform hover:-translate-y-[1px]">
                   <Link
                     href={`/incidents/${inc._id}`}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-5 py-4 focus-visible:outline-none"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-5 py-4 rounded-2xl focus-visible:ring-2 focus-visible:ring-accent-secondary"
                   >
                     <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
                       <span

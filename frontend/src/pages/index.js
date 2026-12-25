@@ -13,6 +13,7 @@ import { ArrowRight, Cpu, Database, Terminal } from "lucide-react";
 import LuminousHalo from "../components/LuminousHalo";
 import SpotlightCard from "../components/SpotlightCard";
 import ResilifyLogo from "../components/ResilifyLogo";
+import ErrorBoundary from "../components/ErrorBoundary";
 import { useAppStore } from "../store/useAppStore";
 
 const PIPELINE_STAGES = [
@@ -77,12 +78,17 @@ export default function OverviewPage() {
       <main className="flex-1 bg-canvas text-ink-primary">
         {/* ── Full-Viewport Minimalist Hero ────────────────────────────────── */}
         <section className="relative min-h-screen w-full flex flex-col items-center justify-center overflow-hidden px-5 sm:px-8">
-          {/* WebGL2 Cursor-Reactive Halo filling viewport edge-to-edge */}
-          <LuminousHalo
-            variant="hero"
-            mode={activePipelineRunning ? "analyzing" : "idle"}
-            className="absolute inset-0 w-full h-full z-0"
-          />
+          {/* WebGL2 Cursor-Reactive Halo wrapped in resilient ErrorBoundary */}
+          <ErrorBoundary
+            compact
+            fallback={<div aria-hidden="true" className="absolute inset-0 bg-canvas" />}
+          >
+            <LuminousHalo
+              variant="hero"
+              mode={activePipelineRunning ? "analyzing" : "idle"}
+              className="absolute inset-0 w-full h-full z-0"
+            />
+          </ErrorBoundary>
 
           {/* Calm Center Typography inside the Ring */}
           <div className="relative z-10 text-center max-w-xl mx-auto px-4 -translate-y-3 sm:-translate-y-4">

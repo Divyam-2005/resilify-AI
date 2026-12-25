@@ -28,6 +28,7 @@ import SandboxTerminal from "../components/SandboxTerminal";
 
 export default function SandboxStudioPage() {
   const lastIncident = useAppStore((s) => s.lastIncident);
+  const addToast = useAppStore((s) => s.addToast);
   const [hasToken, setHasToken] = useState(true);
   const [incidents, setIncidents] = useState([]);
   const [selectedId, setSelectedId] = useState("");
@@ -112,6 +113,13 @@ export default function SandboxStudioPage() {
       const data = await verifyIncidentPatch(activeIncident._id, command);
       if (data?.verification) {
         setVerifyResult(data.verification);
+        addToast({
+          title: data.verification.success
+            ? "Sandbox verification passed"
+            : "Sandbox verification failed",
+          description: data.verification.message || `Command exited with code ${data.verification.exitCode}.`,
+          variant: data.verification.success ? "success" : "error",
+        });
       }
       if (data?.incident) {
         setActiveIncident(data.incident);

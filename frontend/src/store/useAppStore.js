@@ -199,6 +199,37 @@ export const useAppStore = create((set, get) => ({
   lastIncident: null,
   setLastIncident: (incident) => set({ lastIncident: incident || null }),
 
+  // ─── Subtle Dual-Theme Toast Notifications ────────────────────────────────
+  toasts: [],
+  demoNoticeShown: false,
+  markDemoNoticeShown: () => set({ demoNoticeShown: true }),
+
+  addToast: ({ title, description = "", variant = "info", durationMs = 3600 }) => {
+    if (!title) return null;
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    set((state) => {
+      // Avoid stacking duplicate identical active toasts
+      const filtered = state.toasts.filter((t) => t.title !== title);
+      return {
+        toasts: [...filtered.slice(-2), { id, title, description, variant }],
+      };
+    });
+
+    if (typeof window !== "undefined" && durationMs > 0) {
+      window.setTimeout(() => {
+        get().dismissToast(id);
+      }, durationMs);
+    }
+
+    return id;
+  },
+
+  dismissToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.filter((t) => t.id !== id),
+    })),
+
   // ─── Auth Session (Safely Hydrated) ───────────────────────────────────────
   user: null,
   token: null,

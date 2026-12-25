@@ -195,18 +195,6 @@ h1, h2, h3, h4, .font-display {
   transition: border-color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
 }
 
-.glass-card-interactive {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  box-shadow: 0 8px 30px -16px var(--shadow-color);
-  transition: border-color 200ms ease, transform 200ms ease, box-shadow 200ms ease;
-}
-
-.glass-card-interactive:hover {
-  border-color: var(--border-hover);
-}
-
 .surface-code {
   background-color: var(--code-bg);
   border: 1px solid var(--border-subtle);
@@ -347,22 +335,6 @@ h1, h2, h3, h4, .font-display {
   transform: scale(0.98);
 }
 
-.btn-secondary {
-  background-color: var(--bg-elevated);
-  color: var(--text-primary);
-  font-weight: 500;
-  padding: 0.55rem 1.1rem;
-  border-radius: 9999px;
-  border: 1px solid var(--border-subtle);
-  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
-}
-.btn-secondary:hover:not(:disabled) {
-  border-color: var(--border-hover);
-}
-.btn-secondary:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
 .btn-danger {
   background-color: rgb(var(--status-error-rgb) / 0.16);
   color: var(--status-error);
@@ -423,7 +395,6 @@ h1, h2, h3, h4, .font-display {
 }
 
 /* ---- Theme-Aware Input Fields ---- */
-.input-dark,
 .input-field {
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -433,12 +404,10 @@ h1, h2, h3, h4, .font-display {
   width: 100%;
   transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
 }
-.input-dark::placeholder,
 .input-field::placeholder {
   color: var(--text-secondary);
   opacity: 0.72;
 }
-.input-dark:focus,
 .input-field:focus {
   outline: none;
   border-color: var(--accent-secondary);

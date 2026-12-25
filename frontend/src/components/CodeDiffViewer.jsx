@@ -10,6 +10,7 @@ import React, { useMemo, useState } from "react";
 import Prism from "prismjs";
 import "prismjs/components/prism-javascript";
 import { Check, Copy, Columns2, Rows3, FileCode2 } from "lucide-react";
+import { useAppStore } from "../store/useAppStore";
 
 const escapeHtml = (str) =>
   String(str)
@@ -183,6 +184,7 @@ export default function CodeDiffViewer({
 }) {
   const [viewMode, setViewMode] = useState(defaultView);
   const [copied, setCopied] = useState(false);
+  const addToast = useAppStore((s) => s.addToast);
 
   const { ops, splitRows, addedCount, removedCount, unifiedPatch } = useMemo(() => {
     const computedOps = computeLineDiff(original, proposed);
@@ -212,6 +214,11 @@ export default function CodeDiffViewer({
         document.body.removeChild(ta);
       }
       setCopied(true);
+      addToast({
+        title: "Unified diff copied",
+        description: `${filename} (+${addedCount} / −${removedCount}) ready to paste.`,
+        variant: "success",
+      });
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
       // ignore clipboard denial silently

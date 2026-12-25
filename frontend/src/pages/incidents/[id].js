@@ -52,6 +52,7 @@ export default function IncidentDetailPage() {
   const router = useRouter();
   const { id } = router.query;
   const setPendingPreset = useAppStore((s) => s.setPendingPreset);
+  const addToast = useAppStore((s) => s.addToast);
 
   const [incident, setIncident] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -99,6 +100,15 @@ export default function IncidentDetailPage() {
       if (data?.success) {
         setTerminalOutput(data.verification);
         if (data.incident) setIncident(data.incident);
+        if (data.verification) {
+          addToast({
+            title: data.verification.success
+              ? "Sandbox verification passed"
+              : "Sandbox verification failed",
+            description: data.verification.message || `Exit code ${data.verification.exitCode}.`,
+            variant: data.verification.success ? "success" : "error",
+          });
+        }
       }
     } catch (err) {
       setError(err?.message || "Sandbox verification failed.");
