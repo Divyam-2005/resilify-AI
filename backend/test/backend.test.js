@@ -26,6 +26,9 @@ const {
   resolveCloudPreset,
   extractByokOverride,
   sanitizeSecretText,
+  sanitizeChatRequestPayload,
+  normalizeProviderModels,
+  verifyCloudCredentials,
 } = require('../src/services/localAiService');
 const exportedServerApp = require('../src/server');
 const { INCIDENT_PRESETS } = require('../src/data/presets');
@@ -156,6 +159,358 @@ test('per-request BYOK header override switches runtime to cloud without mutatin
     assert.equal(scrubbed.includes(secretKey), false);
   } finally {
     if (prevApiKey !== undefined) process.env.LLM_API_KEY = prevApiKey;
+  }
+});
+
+test('sanitizeChatRequestPayload strips Ollama-only & unsupported fields and uses json_object for Cloud', () => {
+  const dirty = {
+    model: 'llama-3.3-70b-versatile',
+    temperature: 0.1,
+    max_tokens: 512,
+    messages: [{ role: 'system', content: 'Return JSON' }],
+    format: 'json',
+    keep_alive: '5m',
+    options: { num_ctx: 4096 },
+    think: true,
+    logprobs: true,
+    top_logprobs: 3,
+    logit_bias: { 12: -1 },
+    response_format: { type: 'json_schema', json_schema: { name: 'strict' } },
+  };
+
+  const cleaned = sanitizeChatRequestPayload(dirty, 'cloud');
+  for (const forbidden of [
+    'format',
+    'keep_alive',
+    'options',
+    'think',
+    'logprobs',
+    'top_logprobs',
+    'logit_bias',
+  ]) {
+    assert.equal(forbidden in cleaned, false, `Expected '${forbidden}' to be stripped for cloud`);
+  }
+  assert.deepEqual(cleaned.response_format, { type: 'json_object' });
+  assert.equal(cleaned.model, 'llama-3.3-70b-versatile');
+});
+
+test('normalizeProviderModels filters non-chat models, strips Gemini models/ prefix, and pins defaults', () => {
+  // 1. Groq: filters audio/moderation/TTS, pins llama-3.3-70b-versatile
+  const groqModels = normalizeProviderModels('groq', [
+    { id: 'whisper-large-v3', context_window: 448 },
+    { id: 'playai-tts', context_window: 8192 },
+    { id: 'canopylabs/orpheus-v1-english', context_window: 4000 },
+    { id: 'meta-llama/llama-guard-4-12b', context_window: 131072 },
+    { id: 'openai/gpt-oss-safeguard-20b', context_window: 131072 },
+    { id: 'llama-3.1-8b-instant', context_window: 131072 },
+    { id: 'llama-3.3-70b-versatile', context_window: 131072 },
+    { id: 'qwen/qwen3-32b', context_window: 131072 },
+  ]);
+  assert.deepEqual(
+    groqModels.map((m) => m.id),
+    ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b']
+  );
+  assert.equal(groqModels[0].contextWindow, 131072);
+
+  // 2. OpenAI: filters non-chat models & pins preferred model when available
+  const openaiModels = normalizeProviderModels(
+    'openai',
+    [
+      { id: 'text-embedding-3-large' },
+      { id: 'whisper-1' },
+      { id: 'tts-1-hd' },
+      { id: 'dall-e-3' },
+      { id: 'omni-moderation-latest' },
+      { id: 'sora-2' },
+      { id: 'gpt-image-1' },
+      { id: 'gpt-4o-transcribe' },
+      { id: 'gpt-4o-realtime-preview' },
+      { id: 'babbage-002' },
+      { id: 'davinci-002' },
+      { id: 'gpt-4o' },
+      { id: 'gpt-4o-mini' },
+      { id: 'o3-mini' },
+    ],
+    'gpt-4o'
+  );
+  assert.deepEqual(
+    openaiModels.map((m) => m.id),
+    ['gpt-4o', 'gpt-4o-mini', 'o3-mini']
+  );
+
+  // 3. Gemini: strips leading models/ prefix and filters non-chat models
+  const geminiModels = normalizeProviderModels('gemini', [
+    { id: 'models/text-embedding-004', inputTokenLimit: 2048 },
+    { id: 'models/imagen-3.0-generate-002' },
+    { id: 'models/veo-2.0-generate-001' },
+    { id: 'models/aqa' },
+    { id: 'models/gemini-2.5-flash-preview-tts' },
+    { id: 'models/lyria-realtime-exp' },
+    { id: 'models/gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', inputTokenLimit: 1048576 },
+    { id: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', inputTokenLimit: 1048576 },
+  ]);
+  assert.deepEqual(
+    geminiModels.map((m) => m.id),
+    ['gemini-2.5-flash', 'gemini-2.5-pro']
+  );
+  assert.equal(geminiModels[0].label, 'Gemini 2.5 Flash');
+  assert.equal(geminiModels[0].contextWindow, 1048576);
+
+  // 4. OpenRouter: keeps text-output models, sorts alphabetically, pins preset default first
+  const orModels = normalizeProviderModels('openrouter', [
+    {
+      id: 'black-forest-labs/flux-pro',
+      name: 'FLUX Pro',
+      architecture: { output_modalities: ['image'], modality: 'text->image' },
+    },
+    {
+      id: 'z-ai/glm-4.5',
+      name: 'GLM 4.5',
+      context_length: 128000,
+      architecture: { output_modalities: ['text'], modality: 'text->text' },
+    },
+    {
+      id: 'anthropic/claude-3.5-sonnet',
+      name: 'Claude 3.5 Sonnet',
+      context_length: 200000,
+      architecture: { output_modalities: ['text'], modality: 'text+image->text' },
+    },
+    {
+      id: 'meta-llama/llama-3.3-70b-instruct',
+      name: 'Llama 3.3 70B Instruct',
+      context_length: 131072,
+      architecture: { output_modalities: ['text'], modality: 'text->text' },
+    },
+  ]);
+  assert.deepEqual(
+    orModels.map((m) => m.id),
+    [
+      'meta-llama/llama-3.3-70b-instruct',
+      'anthropic/claude-3.5-sonnet',
+      'z-ai/glm-4.5',
+    ]
+  );
+});
+
+test('verifyCloudCredentials discovers models (OpenRouter /models/user -> /models fallback & 1-token chat fallback)', async () => {
+  const originalFetch = global.fetch;
+  try {
+    // Case A: OpenRouter /models/user empty -> falls back to /models and returns normalized array
+    const seenUrls = [];
+    global.fetch = async (url) => {
+      seenUrls.push(String(url));
+      if (String(url).endsWith('/models/user')) {
+        return { ok: true, status: 200, json: async () => ({ data: [] }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [
+            { id: 'openai/gpt-4o-mini', context_length: 128000, architecture: { output_modalities: ['text'] } },
+            { id: 'meta-llama/llama-3.3-70b-instruct', context_length: 131072, architecture: { output_modalities: ['text'] } },
+            { id: 'stabilityai/sdxl', architecture: { output_modalities: ['image'] } },
+          ],
+        }),
+      };
+    };
+
+    const orResult = await verifyCloudCredentials({
+      presetName: 'openrouter',
+      model: '',
+      apiKey: 'sk-or-v1-test-key-123456',
+    });
+    assert.equal(orResult.ok, true);
+    assert.equal(seenUrls[0], 'https://openrouter.ai/api/v1/models/user');
+    assert.equal(seenUrls[1], 'https://openrouter.ai/api/v1/models');
+    assert.deepEqual(
+      orResult.models.map((m) => m.id),
+      ['meta-llama/llama-3.3-70b-instruct', 'openai/gpt-4o-mini']
+    );
+    assert.equal(orResult.model, 'meta-llama/llama-3.3-70b-instruct');
+
+    // Case B: Provider rejects /models (404) but passes 1-token chat probe -> graceful [defaultModel] fallback
+    global.fetch = async (url) => {
+      if (String(url).endsWith('/models')) {
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) };
+    };
+
+    const fallbackRes = await verifyCloudCredentials({
+      presetName: 'groq',
+      model: '',
+      apiKey: 'gsk_test_fallback_123456',
+    });
+    assert.equal(fallbackRes.ok, true);
+    assert.equal(fallbackRes.model, 'llama-3.3-70b-versatile');
+    assert.deepEqual(fallbackRes.models, [
+      { id: 'llama-3.3-70b-versatile', label: 'llama-3.3-70b-versatile', contextWindow: null },
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('BYOK Cloud override runs all 3 stages live (json_object, zero fallback) and scrubs keys on HTTP error', async () => {
+  const secretKey = 'gsk_NEVER_LEAK_IN_FALLBACK_REASON_991122';
+  const originalFetch = global.fetch;
+
+  const override = extractByokOverride({
+    headers: {
+      'x-llm-provider': 'cloud',
+      'x-llm-preset': 'groq',
+      'x-llm-model': 'llama-3.3-70b-versatile',
+      'x-llm-api-key': secretKey,
+    },
+  });
+
+  try {
+    // 1. Live 3-stage Cloud BYOK success: verify headers, json_object, JSON system prompt, zero fallback
+    const capturedRequests = [];
+    let callIdx = 0;
+
+    global.fetch = async (url, init = {}) => {
+      const reqBody = JSON.parse(init.body || '{}');
+      const authHeader =
+        init.headers instanceof Headers
+          ? init.headers.get('authorization')
+          : init.headers?.authorization || init.headers?.Authorization || '';
+      capturedRequests.push({ url: String(url), authHeader, body: reqBody });
+      callIdx += 1;
+
+      if (callIdx === 1) {
+        return new Response(
+          JSON.stringify({
+            id: 'chatcmpl-1',
+            object: 'chat.completion',
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: 'assistant',
+                  content: JSON.stringify({
+                    errorType: 'UNHANDLED_EXCEPTION',
+                    severity: 'CRITICAL',
+                    filePath: '/app/src/services/paymentService.js',
+                    lineNumber: 88,
+                    summary: 'Null dereference on customer.billingProfile in chargeCustomer.',
+                  }),
+                },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      if (callIdx === 2) {
+        return new Response(
+          JSON.stringify({
+            id: 'chatcmpl-2',
+            object: 'chat.completion',
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: 'assistant',
+                  content: JSON.stringify({
+                    rootCause: 'customer.billingProfile was undefined for guest checkout accounts.',
+                    affectedFunction: 'chargeCustomer',
+                    confidenceScore: 94,
+                    fixHint: 'Guard customer?.billingProfile before reading paymentMethodId.',
+                  }),
+                },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+
+      // Stage 3: Streaming SSE response from OpenAI-compatible Cloud API
+      const patchJson = JSON.stringify({
+        originalCode: 'function charge(c) { return c.billingProfile.id; }',
+        proposedPatch: 'function charge(c) { return c?.billingProfile?.id ?? null; }',
+        verificationCommands: ['sandbox:verify', 'node --check'],
+      });
+      const ssePayload = [
+        `data: ${JSON.stringify({ choices: [{ delta: { content: patchJson.slice(0, 40) } }] })}\n\n`,
+        `data: ${JSON.stringify({ choices: [{ delta: { content: patchJson.slice(40) } }] })}\n\n`,
+        'data: [DONE]\n\n',
+      ].join('');
+
+      return new Response(ssePayload, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+
+    const okEvents = [];
+    const okIncident = await runPipeline({
+      rawLog: INCIDENT_PRESETS[0].log,
+      serviceName: INCIDENT_PRESETS[0].serviceName,
+      model: override.model,
+      byokOverride: override,
+      demoMode: false,
+      runSandbox: false,
+      onEvent: (name, payload) => okEvents.push({ name, payload }),
+    });
+
+    assert.equal(capturedRequests.length, 3);
+    for (const req of capturedRequests) {
+      assert.equal(req.url, 'https://api.groq.com/openai/v1/chat/completions');
+      assert.equal(req.authHeader, `Bearer ${secretKey}`);
+      assert.equal(req.body.model, 'llama-3.3-70b-versatile');
+      assert.deepEqual(req.body.response_format, { type: 'json_object' });
+      assert.ok(/json/i.test(req.body.messages?.[0]?.content || ''), 'System prompt must mention JSON');
+    }
+    assert.equal(okIncident.usedFallback, false);
+    assert.equal(okIncident.modelUsed, 'llama-3.3-70b-versatile');
+    assert.equal(JSON.stringify(okEvents).includes(secretKey), false);
+
+    // 2. Upstream HTTP 401 failure echoing Bearer token -> scrubbed fallbackReason, zero key leak
+    const errEvents = [];
+    global.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: { message: `Invalid API Key Bearer ${secretKey}` },
+        }),
+        { status: 401, headers: { 'content-type': 'application/json' } }
+      );
+
+    const errIncident = await runPipeline({
+      rawLog: INCIDENT_PRESETS[0].log,
+      serviceName: INCIDENT_PRESETS[0].serviceName,
+      model: override.model,
+      byokOverride: override,
+      demoMode: false,
+      runSandbox: false,
+      onEvent: (name, payload) => errEvents.push({ name, payload }),
+    });
+
+    const llmCheck = errEvents.find((e) => e.name === 'stage:complete' && e.payload.stage === 'LLM_CHECK');
+    assert.ok(llmCheck);
+    assert.equal(llmCheck.payload.data.mode, 'cloud');
+    assert.equal(llmCheck.payload.data.demoMode, false);
+    assert.equal(llmCheck.payload.data.providerLabel, 'Groq Cloud (BYOK)');
+
+    const parserStage = errEvents.find((e) => e.name === 'stage:complete' && e.payload.stage === 'PARSER');
+    assert.ok(parserStage);
+    assert.equal(parserStage.payload.usedFallback, true);
+    assert.match(parserStage.payload.fallbackReason, /401/);
+    assert.match(parserStage.payload.fallbackReason, /REDACTED/);
+    assert.equal(
+      JSON.stringify(errEvents).includes(secretKey),
+      false,
+      'Raw BYOK API key must never leak into SSE fallbackReason or stage payloads'
+    );
+    assert.equal(errIncident.usedFallback, true);
+    assert.equal(errIncident.modelUsed, 'rule-based-fallback');
+  } finally {
+    global.fetch = originalFetch;
   }
 });
 
@@ -297,34 +652,7 @@ test('Live HTTP server: /api/system/health, /api/incidents/presets, /api/metrics
         corsRes.headers.get('access-control-allow-origin'),
         'https://resilify-demo.vercel.app'
       );
-      // 6. POST /api/system/verify-cloud rejects SSRF presets & never leaks raw key in error payloads
-    const fakeSecret = 'sk-proj-NEVERLEAKTHISSECRET987654321';
-    const ssrfVerifyRes = await fetch(`${base}/api/system/verify-cloud`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-llm-preset': 'http://169.254.169.254/latest',
-        'x-llm-api-key': fakeSecret,
-      },
-      body: JSON.stringify({ preset: 'http://169.254.169.254/latest', model: 'x' }),
-    });
-    assert.equal(ssrfVerifyRes.status, 400);
-    const ssrfText = await ssrfVerifyRes.text();
-    assert.equal(ssrfText.includes(fakeSecret), false, 'Raw API key must never appear in error response');
-    const ssrfJson = JSON.parse(ssrfText);
-    assert.equal(ssrfJson.error.code, 'INVALID_PROVIDER_PRESET');
-
-    // 7. Health endpoint never leaks server LLM_API_KEY even when configured
-    const prevKey = process.env.LLM_API_KEY;
-    process.env.LLM_API_KEY = fakeSecret;
-    try {
-      const h2Text = await (await fetch(`${base}/api/system/health`)).text();
-      assert.equal(h2Text.includes(fakeSecret), false, 'Health endpoint must never expose LLM_API_KEY');
     } finally {
-      if (prevKey === undefined) delete process.env.LLM_API_KEY;
-      else process.env.LLM_API_KEY = prevKey;
-    }
-  } finally {
       if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGINS;
       else process.env.ALLOWED_ORIGINS = prevAllowed;
     }

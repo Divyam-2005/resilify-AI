@@ -167,8 +167,9 @@ const runPipeline = async ({
     let rcaResult;
     let patchResult;
     let verificationResult = null;
-    let modelUsed = effectiveDemoMode ? 'demo-simulator' : runtime.activeModel || 'rule-based-fallback';
+    let modelUsed = effectiveDemoMode ? 'demo-simulator' : 'rule-based-fallback';
     let usedFallback = false;
+    const fallbackReasons = [];
 
     if (effectiveDemoMode) {
       const scenario = resolveDemoScenario(rawLog, serviceName);
@@ -265,7 +266,10 @@ const runPipeline = async ({
         signal,
       });
       stageLatencies.parserMs = Date.now() - t1;
-      if (parsedData.usedFallback) usedFallback = true;
+      if (parsedData.usedFallback) {
+        usedFallback = true;
+        if (parsedData.fallbackReason) fallbackReasons.push(`Parser: ${parsedData.fallbackReason}`);
+      }
       if (parsedData.modelUsed && parsedData.modelUsed !== 'rule-based-fallback') {
         modelUsed = parsedData.modelUsed;
       }
@@ -274,6 +278,7 @@ const runPipeline = async ({
         latencyMs: stageLatencies.parserMs,
         modelUsed: parsedData.modelUsed,
         usedFallback: Boolean(parsedData.usedFallback),
+        fallbackReason: parsedData.fallbackReason || null,
         repaired: Boolean(parsedData.repaired),
         data: { parsedData },
       });
@@ -295,7 +300,10 @@ const runPipeline = async ({
         signal,
       });
       stageLatencies.rcaMs = Date.now() - t2;
-      if (rcaResult.usedFallback) usedFallback = true;
+      if (rcaResult.usedFallback) {
+        usedFallback = true;
+        if (rcaResult.fallbackReason) fallbackReasons.push(`RCA: ${rcaResult.fallbackReason}`);
+      }
       if (rcaResult.modelUsed && rcaResult.modelUsed !== 'rule-based-fallback') {
         modelUsed = rcaResult.modelUsed;
       }
@@ -304,6 +312,7 @@ const runPipeline = async ({
         latencyMs: stageLatencies.rcaMs,
         modelUsed: rcaResult.modelUsed,
         usedFallback: Boolean(rcaResult.usedFallback),
+        fallbackReason: rcaResult.fallbackReason || null,
         repaired: Boolean(rcaResult.repaired),
         data: { rcaResult },
       });
@@ -329,7 +338,10 @@ const runPipeline = async ({
         signal,
       });
       stageLatencies.patchMs = Date.now() - t3;
-      if (patchResult.usedFallback) usedFallback = true;
+      if (patchResult.usedFallback) {
+        usedFallback = true;
+        if (patchResult.fallbackReason) fallbackReasons.push(`Patch: ${patchResult.fallbackReason}`);
+      }
       if (patchResult.modelUsed && patchResult.modelUsed !== 'rule-based-fallback') {
         modelUsed = patchResult.modelUsed;
       }
@@ -338,6 +350,7 @@ const runPipeline = async ({
         latencyMs: stageLatencies.patchMs,
         modelUsed: patchResult.modelUsed,
         usedFallback: Boolean(patchResult.usedFallback),
+        fallbackReason: patchResult.fallbackReason || null,
         repaired: Boolean(patchResult.repaired),
         data: { patchResult },
       });
@@ -442,6 +455,8 @@ const runPipeline = async ({
       stageLatencies,
       modelUsed,
       usedFallback,
+      fallbackReason: fallbackReasons[0] || null,
+      fallbackReasons,
       demoMode: effectiveDemoMode,
       providerMode: effectiveDemoMode ? 'demo' : runtime.mode,
       providerLabel: effectiveDemoMode ? 'Demo Simulator' : runtime.providerLabel,

@@ -300,6 +300,13 @@ export default function PipelineStepper({
                   </div>
                 )}
 
+                {/* Scrubbed fallback reason surfaced whenever a live LLM stage degrades */}
+                {status === "done" && state.usedFallback && state.fallbackReason && (
+                  <p className="text-[11px] text-status-warn/95 leading-snug break-words">
+                    Fallback: {state.fallbackReason}
+                  </p>
+                )}
+
                 {/* Stage 04 Sandbox PASS / FAIL Pill */}
                 {status === "done" && def.key === "SANDBOX" && verificationResult && (
                   <div className="flex flex-wrap items-center gap-1.5">

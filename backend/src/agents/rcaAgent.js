@@ -6,7 +6,11 @@
  */
 'use strict';
 
-const { generateStructuredJSON, isAbortError } = require('../services/localAiService');
+const {
+  generateStructuredJSON,
+  isAbortError,
+  formatScrubbedProviderError,
+} = require('../services/localAiService');
 const { rcaOutputSchema } = require('../validation/schemas');
 
 const FALLBACK_RCA_MAP = {
@@ -91,6 +95,8 @@ const analyzeRootCause = async (
   rawLog,
   { llmOnline = true, provider = 'ollama', model, override = null, signal } = {}
 ) => {
+  let fallbackReason = null;
+
   if (llmOnline) {
     try {
       const userPrompt = `Error Classification:
@@ -112,7 +118,7 @@ Perform root cause analysis and return ONLY valid JSON.`;
         model,
         provider,
         override,
-        maxTokens: 450,
+        maxTokens: provider === 'cloud' ? 768 : 450,
         temperature: 0.1,
         signal,
       });
@@ -122,14 +128,21 @@ Perform root cause analysis and return ONLY valid JSON.`;
         usedFallback: false,
         modelUsed,
         repaired,
+        fallbackReason: null,
       };
     } catch (err) {
       if (isAbortError(err, signal)) throw err;
-      console.warn('[RCAAgent] LLM call failed, using rule-based fallback:', err.message);
+      fallbackReason = formatScrubbedProviderError(err, override?.apiKey);
+      console.warn(`[RCAAgent] ${provider} LLM call failed (${fallbackReason}); using rule-based fallback.`);
     }
+  } else {
+    fallbackReason = 'LLM runtime unavailable; used deterministic root cause fallback.';
   }
 
-  return ruleBasedRCA(parsedData, rawLog);
+  return {
+    ...ruleBasedRCA(parsedData, rawLog),
+    fallbackReason,
+  };
 };
 
 module.exports = { analyzeRootCause, ruleBasedRCA };

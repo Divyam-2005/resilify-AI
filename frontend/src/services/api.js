@@ -210,7 +210,7 @@ export const verifyCloudCredentialsApi = async ({ preset, model, apiKey }) => {
     "/system/verify-cloud",
     { preset, model },
     {
-      timeout: 10000,
+      timeout: 12000,
       headers: {
         "x-llm-preset": preset,
         ...(model ? { "x-llm-model": model } : {}),
@@ -221,6 +221,11 @@ export const verifyCloudCredentialsApi = async ({ preset, model, apiKey }) => {
   return data;
 };
 
+const isRealModelId = (m) => {
+  const clean = String(m || "").trim();
+  return Boolean(clean && clean !== "demo-simulator" && clean !== "rule-based-fallback");
+};
+
 /**
  * Builds per-request BYOK / AI-mode override headers cleanly (in memory only).
  */
@@ -229,11 +234,12 @@ export const buildAiModeHeaders = ({ aiMode, cloudPreset, cloudModel, cloudApiKe
   if (aiMode === "cloud") {
     headers["x-llm-provider"] = "cloud";
     if (cloudPreset) headers["x-llm-preset"] = cloudPreset;
-    if (model || cloudModel) headers["x-llm-model"] = model || cloudModel;
+    const chosenModel = isRealModelId(model) ? String(model).trim() : isRealModelId(cloudModel) ? String(cloudModel).trim() : "";
+    if (chosenModel) headers["x-llm-model"] = chosenModel;
     if (cloudApiKey) headers["x-llm-api-key"] = cloudApiKey;
   } else if (aiMode === "local") {
     headers["x-llm-provider"] = "local";
-    if (model) headers["x-llm-model"] = model;
+    if (isRealModelId(model)) headers["x-llm-model"] = String(model).trim();
   }
   return headers;
 };

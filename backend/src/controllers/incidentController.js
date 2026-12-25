@@ -72,6 +72,21 @@ const getIncidents = async (req, res, next) => {
   }
 };
 
+const resolveRequestedModel = (bodyModel, byokOverride) => {
+  const cleanBody =
+    typeof bodyModel === 'string' &&
+    bodyModel.trim() &&
+    bodyModel.trim() !== 'demo-simulator' &&
+    bodyModel.trim() !== 'rule-based-fallback'
+      ? bodyModel.trim()
+      : undefined;
+
+  if (byokOverride?.provider === 'cloud') {
+    return byokOverride.model || cleanBody || undefined;
+  }
+  return cleanBody || byokOverride?.model || undefined;
+};
+
 /**
  * POST /api/incidents/analyze - Synchronous JSON pipeline execution (with AbortController)
  */
@@ -103,7 +118,7 @@ const analyzeIncident = async (req, res, next) => {
       rawLog,
       serviceName,
       userId: req.user._id,
-      model: model || byokOverride?.model || undefined,
+      model: resolveRequestedModel(model, byokOverride),
       byokOverride,
       demoMode,
       runSandbox,
@@ -192,7 +207,7 @@ const streamAnalyzeIncident = async (req, res, next) => {
       rawLog,
       serviceName,
       userId: req.user._id,
-      model: model || byokOverride?.model || undefined,
+      model: resolveRequestedModel(model, byokOverride),
       byokOverride,
       demoMode,
       runSandbox,

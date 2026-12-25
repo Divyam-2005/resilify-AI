@@ -13,6 +13,7 @@ const {
   repairJSONWithModel,
   extractJSON,
   isAbortError,
+  formatScrubbedProviderError,
 } = require('../services/localAiService');
 const { patchOutputSchema } = require('../validation/schemas');
 
@@ -191,6 +192,8 @@ const synthesizePatch = async ({
   onDelta,
   signal,
 }) => {
+  let fallbackReason = null;
+
   if (llmOnline) {
     try {
       const userPrompt = `Error Type: ${parsedData?.errorType || 'UNHANDLED_EXCEPTION'}
@@ -204,14 +207,16 @@ ${rawLog.slice(0, 1500)}
 
 Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.`;
 
+      const cloudMaxTokens = provider === 'cloud' ? 1536 : 1024;
       const streamed = await streamCompletion({
         systemPrompt: PATCH_SYSTEM_PROMPT,
         userPrompt,
         model,
         provider,
         override,
-        maxTokens: 1024,
+        maxTokens: cloudMaxTokens,
         temperature: 0.2,
+        jsonMode: provider === 'cloud',
         onDelta,
         signal,
       });
@@ -226,6 +231,7 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
           usedFallback: false,
           modelUsed: streamed.modelUsed,
           repaired: false,
+          fallbackReason: null,
         };
       }
 
@@ -243,7 +249,7 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
         model: streamed.modelUsed,
         provider,
         override,
-        maxTokens: 1024,
+        maxTokens: cloudMaxTokens,
         signal,
       });
 
@@ -256,17 +262,28 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
           usedFallback: false,
           modelUsed: repairedResp.modelUsed,
           repaired: true,
+          fallbackReason: null,
         };
       }
 
-      console.warn('[PatchAgent] Repair retry still failed Zod validation; using fallback patch.');
+      const secondSummary = secondCheck
+        ? secondCheck.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ')
+        : 'Repaired output did not contain a valid JSON patch object.';
+      fallbackReason = `Patch JSON schema validation failed after repair retry: ${secondSummary}`.slice(0, 240);
+      console.warn(`[PatchAgent] ${fallbackReason}; using fallback patch.`);
     } catch (err) {
       if (isAbortError(err, signal)) throw err;
-      console.warn('[PatchAgent] LLM streaming failed, using rule-based fallback:', err.message);
+      fallbackReason = formatScrubbedProviderError(err, override?.apiKey);
+      console.warn(`[PatchAgent] ${provider} LLM streaming failed (${fallbackReason}); using rule-based fallback.`);
     }
+  } else {
+    fallbackReason = 'LLM runtime unavailable; used deterministic patch template.';
   }
 
-  return ruleBasedPatch(parsedData, rcaResult);
+  return {
+    ...ruleBasedPatch(parsedData, rcaResult),
+    fallbackReason,
+  };
 };
 
 module.exports = { synthesizePatch, ruleBasedPatch, parseLegacyTagBlocks, stripCodeFences };

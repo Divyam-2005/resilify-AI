@@ -12,7 +12,11 @@
  */
 'use strict';
 
-const { generateStructuredJSON, isAbortError } = require('../services/localAiService');
+const {
+  generateStructuredJSON,
+  isAbortError,
+  formatScrubbedProviderError,
+} = require('../services/localAiService');
 const { parserOutputSchema } = require('../validation/schemas');
 
 const ERROR_PATTERNS = [
@@ -143,17 +147,19 @@ const parseLog = async (
   rawLog,
   { llmOnline = true, provider = 'ollama', model, override = null, signal } = {}
 ) => {
+  let fallbackReason = null;
+
   if (llmOnline) {
     try {
       const { data, modelUsed, repaired } = await generateStructuredJSON({
         systemPrompt: PARSER_SYSTEM_PROMPT,
-        userPrompt: `Analyze this log:\n\n${rawLog.slice(0, 3000)}`,
+        userPrompt: `Analyze this crash log and return ONLY valid JSON:\n\n${rawLog.slice(0, 3000)}`,
         schema: parserOutputSchema,
         schemaHint: PARSER_SCHEMA_HINT,
         model,
         provider,
         override,
-        maxTokens: 256,
+        maxTokens: provider === 'cloud' ? 512 : 256,
         temperature: 0.05,
         signal,
       });
@@ -163,14 +169,21 @@ const parseLog = async (
         usedFallback: false,
         modelUsed,
         repaired,
+        fallbackReason: null,
       };
     } catch (err) {
       if (isAbortError(err, signal)) throw err;
-      console.warn('[ParserAgent] LLM call failed, using rule-based fallback:', err.message);
+      fallbackReason = formatScrubbedProviderError(err, override?.apiKey);
+      console.warn(`[ParserAgent] ${provider} LLM call failed (${fallbackReason}); using rule-based fallback.`);
     }
+  } else {
+    fallbackReason = 'LLM runtime unavailable; used deterministic rule-based parser.';
   }
 
-  return ruleBasedParse(rawLog);
+  return {
+    ...ruleBasedParse(rawLog),
+    fallbackReason,
+  };
 };
 
 module.exports = { parseLog, ruleBasedParse, extractLocationFromStack, SEVERITY_MAP };

@@ -21,6 +21,7 @@ import {
   KeyRound,
   ArrowUpRight,
   Lightbulb,
+  AlertTriangle,
   Code2,
   FileJson2,
   FlaskConical,
@@ -147,6 +148,20 @@ function StageInspectorPanel({
       </div>
 
       <div className="p-4 space-y-3.5">
+        {stageState.usedFallback && stageState.fallbackReason && (
+          <div className="rounded-xl border border-status-warn/35 bg-status-warn/[0.08] px-3.5 py-2.5 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-status-warn flex-shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-status-warn mb-0.5">
+                Fallback Reason
+              </p>
+              <p className="text-xs text-ink-primary leading-relaxed break-words">
+                {stageState.fallbackReason}
+              </p>
+            </div>
+          </div>
+        )}
+
         {reasoningText && (
           <p className="text-[13px] text-ink-primary leading-relaxed">{reasoningText}</p>
         )}
@@ -202,6 +217,7 @@ export default function ConsolePage() {
   const abortControllerRef = useRef(null);
   const activeIncidentIdRef = useRef(null);
   const userToggledDemoRef = useRef(false);
+  const fallbackToastedRef = useRef(false);
 
   const presets = useAppStore((s) => s.presets);
   const fetchPresets = useAppStore((s) => s.fetchPresets);
@@ -213,6 +229,8 @@ export default function ConsolePage() {
   const cloudPreset = useAppStore((s) => s.cloudPreset);
   const cloudModel = useAppStore((s) => s.cloudModel);
   const cloudApiKey = useAppStore((s) => s.cloudApiKey);
+  const cloudKeyVerified = useAppStore((s) => s.cloudKeyVerified);
+  const cloudModels = useAppStore((s) => s.cloudModels);
   const openCloudPopover = useAppStore((s) => s.openCloudPopover);
   const systemHealth = useAppStore((s) => s.systemHealth);
   const setActivePipelineRunning = useAppStore((s) => s.setActivePipelineRunning);
@@ -244,6 +262,7 @@ export default function ConsolePage() {
 
   // Active AI runtime mode combining Navbar Local/Cloud switch + BYOK + server health
   const hasSessionByok = Boolean(cloudApiKey);
+  const hasVerifiedByok = Boolean(cloudApiKey && cloudKeyVerified);
   const serverCloudConfigured = Boolean(systemHealth?.cloud?.configured);
   const ollamaConnected = Boolean(systemHealth?.ollama?.connected);
 
@@ -256,8 +275,10 @@ export default function ConsolePage() {
       ? "ollama"
       : "demo";
 
+  const presetMeta = CLOUD_PRESETS.find((p) => p.id === cloudPreset) || CLOUD_PRESETS[0];
   const presetLabel =
-    CLOUD_PRESETS.find((p) => p.id === cloudPreset)?.label ||
+    presetMeta?.providerLabel ||
+    presetMeta?.label ||
     systemHealth?.cloud?.providerLabel ||
     "Cloud LLM";
 
@@ -270,33 +291,75 @@ export default function ConsolePage() {
       ? "Local Ollama"
       : "Demo Simulator";
 
-  // Deduplicated model dropdown options scoped to the active provider
+  // Deduplicated model dropdown options scoped to the active provider (bound to cloudModels when verified BYOK is active)
   const modelOptions = useMemo(() => {
     const ollama = systemHealth?.ollama || {};
     const cloud = systemHealth?.cloud || {};
-    const names = new Set();
+    const seen = new Set();
+    const list = [];
+
+    const pushModel = (id, contextWindow = null) => {
+      const clean = String(id || "").trim();
+      if (!clean || clean === "demo-simulator" || clean === "rule-based-fallback") return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      const ctxBadge =
+        contextWindow && Number.isFinite(contextWindow) && contextWindow > 0
+          ? contextWindow >= 1000000
+            ? `${(contextWindow / 1000000).toFixed(contextWindow % 1000000 === 0 ? 0 : 1)}M`
+            : `${Math.round(contextWindow / 1000)}k`
+          : "";
+      list.push({
+        id: clean,
+        display: ctxBadge ? `${clean} (${ctxBadge})` : clean,
+      });
+    };
 
     if (aiMode === "cloud") {
-      if (cloudModel) names.add(cloudModel);
-      if (cloud.model) names.add(cloud.model);
-      CLOUD_PRESETS.forEach((p) => names.add(p.defaultModel));
+      if (hasVerifiedByok && Array.isArray(cloudModels) && cloudModels.length > 0) {
+        if (selectedModel) pushModel(selectedModel);
+        cloudModels.forEach((m) => pushModel(m.id, m.contextWindow));
+        if (cloudModel) pushModel(cloudModel);
+      } else {
+        if (cloudModel) pushModel(cloudModel);
+        if (selectedModel) pushModel(selectedModel);
+        if (cloud.model) pushModel(cloud.model);
+        CLOUD_PRESETS.forEach((p) => pushModel(p.defaultModel));
+      }
     } else {
       if (Array.isArray(ollama.models)) {
         ollama.models.forEach((m) => {
           const name = typeof m === "string" ? m : m?.name;
-          if (name) names.add(name);
+          if (name) pushModel(name);
         });
       }
-      if (ollama.configuredModel) names.add(ollama.configuredModel);
-      if (ollama.fallbackModel) names.add(ollama.fallbackModel);
+      if (ollama.configuredModel) pushModel(ollama.configuredModel);
+      if (ollama.fallbackModel) pushModel(ollama.fallbackModel);
+      if (selectedModel) pushModel(selectedModel);
     }
 
-    if (selectedModel && selectedModel !== "demo-simulator") names.add(selectedModel);
-    return Array.from(names);
-  }, [systemHealth, aiMode, cloudModel, selectedModel]);
+    return list;
+  }, [systemHealth, aiMode, hasVerifiedByok, cloudModels, cloudModel, selectedModel]);
+
+  const activeSelectModel =
+    (aiMode === "cloud"
+      ? (selectedModel && selectedModel !== "demo-simulator" ? selectedModel : "") ||
+        cloudModel ||
+        modelOptions[0]?.id
+      : (selectedModel && selectedModel !== "demo-simulator" ? selectedModel : "") ||
+        modelOptions[0]?.id) || "";
 
   const noLiveLlmAvailable =
     systemHealth?.status !== "loading" && effectiveRuntimeMode === "demo";
+
+  // When a Cloud BYOK key is freshly verified, ensure Demo Mode turns off unless toggled on afterwards
+  useEffect(() => {
+    if (aiMode === "cloud" && hasVerifiedByok) {
+      userToggledDemoRef.current = false;
+      setDemoMode(false);
+    }
+  }, [aiMode, hasVerifiedByok, cloudApiKey]);
 
   // Auto-suggest Demo Mode ONLY when selected mode has no live local/cloud engine ready
   useEffect(() => {
@@ -367,6 +430,7 @@ export default function ConsolePage() {
     setVerificationCmds([]);
     setCompletedIncident(null);
     activeIncidentIdRef.current = null;
+    fallbackToastedRef.current = false;
   };
 
   const applyPreset = (preset) => {
@@ -421,12 +485,20 @@ export default function ConsolePage() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    // Force demoMode: false when Cloud BYOK is verified unless the user explicitly enabled Demo Mode
+    const effectiveDemoMode =
+      aiMode === "cloud" && hasVerifiedByok
+        ? Boolean(userToggledDemoRef.current && demoMode)
+        : demoMode;
+
+    const effectiveModel = activeSelectModel || undefined;
+
     const byokHeaders = buildAiModeHeaders({
       aiMode,
       cloudPreset,
-      cloudModel,
+      cloudModel: effectiveModel || cloudModel,
       cloudApiKey,
-      model: selectedModel || undefined,
+      model: effectiveModel,
     });
 
     try {
@@ -434,8 +506,8 @@ export default function ConsolePage() {
         {
           rawLog,
           serviceName: serviceName.trim() || "unknown-service",
-          model: selectedModel || undefined,
-          demoMode,
+          model: effectiveModel,
+          demoMode: effectiveDemoMode,
           runSandbox: true,
         },
         {
@@ -477,10 +549,26 @@ export default function ConsolePage() {
                 latencyMs: data.latencyMs,
                 modelUsed: data.modelUsed,
                 usedFallback: data.usedFallback,
+                fallbackReason: data.fallbackReason || null,
                 repaired: data.repaired,
                 ...stageData,
               },
             }));
+
+            if (
+              !effectiveDemoMode &&
+              data.usedFallback &&
+              data.fallbackReason &&
+              !fallbackToastedRef.current
+            ) {
+              fallbackToastedRef.current = true;
+              addToast({
+                title: `${aiMode === "cloud" ? "Cloud LLM" : "LLM"} fell back to rule-based mode`,
+                description: data.fallbackReason,
+                variant: "warn",
+                durationMs: 6500,
+              });
+            }
 
             if (stageKey === "PATCH" && stageData.patchResult) {
               setOriginalCode(stageData.patchResult.originalCode || "");
@@ -680,14 +768,14 @@ export default function ConsolePage() {
               )}
               <select
                 aria-label="Active AI model"
-                value={selectedModel}
+                value={activeSelectModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
                 disabled={analyzing || demoMode}
-                className="h-9 pl-8 pr-7 rounded-full border border-subtle bg-elevated/60 hover:border-subtle-hover font-mono text-[11px] text-ink-primary appearance-none focus:outline-none focus:border-accent-secondary max-w-[210px] truncate disabled:opacity-60"
+                className="h-9 pl-8 pr-7 rounded-full border border-subtle bg-elevated/60 hover:border-subtle-hover font-mono text-[11px] text-ink-primary appearance-none focus:outline-none focus:border-accent-secondary max-w-[240px] truncate disabled:opacity-60"
               >
                 {modelOptions.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
+                  <option key={m.id} value={m.id}>
+                    {m.display}
                   </option>
                 ))}
               </select>

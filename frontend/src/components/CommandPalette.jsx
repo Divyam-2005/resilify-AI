@@ -43,6 +43,9 @@ export default function CommandPalette() {
   const setPendingPreset = useAppStore((s) => s.setPendingPreset);
   const systemHealth = useAppStore((s) => s.systemHealth);
   const fetchSystemHealth = useAppStore((s) => s.fetchSystemHealth);
+  const aiMode = useAppStore((s) => s.aiMode);
+  const cloudModels = useAppStore((s) => s.cloudModels);
+  const cloudModel = useAppStore((s) => s.cloudModel);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
 
@@ -79,21 +82,31 @@ export default function CommandPalette() {
     };
   }, [open, presetsLoaded, fetchPresets]);
 
-  // Deduplicated available Ollama models list
+  // Deduplicated available models list scoped to active Local/Cloud AI mode
   const modelOptions = useMemo(() => {
-    const ollama = systemHealth?.ollama || {};
     const names = new Set();
-    if (Array.isArray(ollama.models)) {
-      ollama.models.forEach((m) => {
-        const name = typeof m === "string" ? m : m?.name;
-        if (name) names.add(name);
-      });
+    if (aiMode === "cloud") {
+      if (Array.isArray(cloudModels) && cloudModels.length > 0) {
+        cloudModels.slice(0, 40).forEach((m) => {
+          if (m?.id) names.add(m.id);
+        });
+      }
+      if (cloudModel) names.add(cloudModel);
+      if (systemHealth?.cloud?.model) names.add(systemHealth.cloud.model);
+    } else {
+      const ollama = systemHealth?.ollama || {};
+      if (Array.isArray(ollama.models)) {
+        ollama.models.forEach((m) => {
+          const name = typeof m === "string" ? m : m?.name;
+          if (name) names.add(name);
+        });
+      }
+      if (ollama.configuredModel) names.add(ollama.configuredModel);
+      if (ollama.fallbackModel) names.add(ollama.fallbackModel);
     }
-    if (ollama.configuredModel) names.add(ollama.configuredModel);
-    if (ollama.fallbackModel) names.add(ollama.fallbackModel);
-    if (selectedModel) names.add(selectedModel);
+    if (selectedModel && selectedModel !== "demo-simulator") names.add(selectedModel);
     return Array.from(names);
-  }, [systemHealth, selectedModel]);
+  }, [systemHealth, aiMode, cloudModels, cloudModel, selectedModel]);
 
   const allCommands = useMemo(() => {
     const routes = [
@@ -169,13 +182,13 @@ export default function CommandPalette() {
 
     const modelCommands = modelOptions.map((modelName) => ({
       id: `model-${modelName}`,
-      group: "Ollama Models",
+      group: aiMode === "cloud" ? "Cloud Models" : "Ollama Models",
       label: modelName,
       subtitle:
         selectedModel === modelName ? "Currently active model" : "Switch active inference model",
       icon: Cpu,
       isSelected: selectedModel === modelName,
-      keywords: `ollama model llm switch ${modelName}`,
+      keywords: `ollama cloud model llm switch ${modelName}`,
       action: () => {
         setSelectedModel(modelName);
       },
@@ -210,6 +223,7 @@ export default function CommandPalette() {
     router,
     presets,
     modelOptions,
+    aiMode,
     selectedModel,
     theme,
     setPendingPreset,

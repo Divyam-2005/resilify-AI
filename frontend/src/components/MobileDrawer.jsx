@@ -19,7 +19,7 @@ import {
 import ResilifyLogo from "./ResilifyLogo";
 import AiModeSwitch from "./AiModeSwitch";
 import { NAV_ITEMS } from "./Navbar";
-import { useAppStore } from "../store/useAppStore";
+import { getEffectiveRuntimeStatus, useAppStore } from "../store/useAppStore";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -33,6 +33,13 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const openCommandPalette = useAppStore((s) => s.openCommandPalette);
   const systemHealth = useAppStore((s) => s.systemHealth);
+  const aiMode = useAppStore((s) => s.aiMode);
+  const cloudPreset = useAppStore((s) => s.cloudPreset);
+  const cloudModel = useAppStore((s) => s.cloudModel);
+  const cloudApiKey = useAppStore((s) => s.cloudApiKey);
+  const cloudKeyVerified = useAppStore((s) => s.cloudKeyVerified);
+  const cloudModels = useAppStore((s) => s.cloudModels);
+  const selectedModel = useAppStore((s) => s.selectedModel);
   const user = useAppStore((s) => s.user);
   const clearAuth = useAppStore((s) => s.clearAuth);
 
@@ -89,10 +96,17 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
     };
   }, [open, onClose, returnFocusRef]);
 
-  const runtime = systemHealth?.runtime || {};
-  const ollama = systemHealth?.ollama || {};
   const mongo = systemHealth?.mongodb || {};
-  const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
+  const effective = getEffectiveRuntimeStatus({
+    systemHealth,
+    aiMode,
+    cloudPreset,
+    cloudModel,
+    cloudApiKey,
+    cloudKeyVerified,
+    cloudModels,
+    selectedModel,
+  });
 
   const handleLogout = () => {
     clearAuth();
@@ -197,16 +211,12 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
               </span>
               <span
                 className={
-                  runtime.mode === "ollama" || runtime.mode === "cloud"
-                    ? "text-accent-primary font-medium"
+                  effective.mode === "ollama" || effective.mode === "cloud"
+                    ? "text-accent-primary font-medium truncate max-w-[150px]"
                     : "text-ink-secondary"
                 }
               >
-                {runtime.mode === "ollama"
-                  ? `Ollama (${modelCount || 1})`
-                  : runtime.mode === "cloud"
-                  ? runtime.providerLabel || "Cloud LLM"
-                  : "Demo Mode"}
+                {effective.providerLabel}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">

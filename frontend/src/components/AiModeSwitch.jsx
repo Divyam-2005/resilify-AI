@@ -7,7 +7,7 @@
  *   masked key previews (`gsk_••••1234`), `POST /api/system/verify-cloud`, and `Clear Key`.
  * - Non-blocking inline notice when toggling to `Local` while local Ollama is unreachable.
  */
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import {
   Cpu,
@@ -20,9 +20,267 @@ import {
   Trash2,
   Sparkles,
   AlertCircle,
+  ChevronDown,
+  Search,
+  Check,
+  PencilLine,
 } from "lucide-react";
 import { CLOUD_PRESETS, maskApiKey, useAppStore } from "../store/useAppStore";
 import { verifyCloudCredentialsApi } from "../services/api";
+
+function formatContextWindow(ctx) {
+  if (!ctx || !Number.isFinite(ctx) || ctx <= 0) return "";
+  if (ctx >= 1000000) {
+    const m = ctx / 1000000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (ctx >= 1000) {
+    return `${Math.round(ctx / 1000)}k`;
+  }
+  return String(ctx);
+}
+
+function ModelCombobox({
+  id,
+  value,
+  models,
+  presetDefault,
+  onSelect,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef(null);
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery("");
+      const raf = window.requestAnimationFrame(() => searchRef.current?.focus());
+      return () => window.cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onOutside = (e) => {
+      if (boxRef.current && !boxRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [open]);
+
+  const effectiveOptions = useMemo(() => {
+    if (Array.isArray(models) && models.length > 0) return models;
+    const fallback = presetDefault || value || "";
+    return fallback ? [{ id: fallback, label: fallback, contextWindow: null }] : [];
+  }, [models, presetDefault, value]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return effectiveOptions;
+    return effectiveOptions.filter(
+      (m) =>
+        m.id.toLowerCase().includes(q) ||
+        (m.label && m.label.toLowerCase().includes(q))
+    );
+  }, [effectiveOptions, query]);
+
+  const trimmedQuery = query.trim();
+  const hasExactMatch = effectiveOptions.some(
+    (m) => m.id.toLowerCase() === trimmedQuery.toLowerCase()
+  );
+
+  const choose = (modelId) => {
+    const clean = String(modelId || "").trim();
+    if (!clean) return;
+    onSelect(clean);
+    setOpen(false);
+    setQuery("");
+  };
+
+  const discoveredCount = Array.isArray(models) ? models.length : 0;
+
+  return (
+    <div ref={boxRef} className="relative">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <label
+          htmlFor={id}
+          className="block font-mono text-[10px] uppercase tracking-wider text-ink-secondary"
+        >
+          Model
+        </label>
+        {discoveredCount > 0 ? (
+          <span
+            style={{
+              backgroundColor: "var(--ai-accent-soft)",
+              borderColor: "var(--ai-border-tint)",
+              color: "var(--ai-accent)",
+            }}
+            className="font-mono text-[10px] px-1.5 py-0.5 rounded-full border leading-none"
+          >
+            {discoveredCount} {discoveredCount === 1 ? "model" : "models"}
+          </span>
+        ) : (
+          <span className="font-mono text-[10px] text-ink-secondary/75">
+            Verify key to discover
+          </span>
+        )}
+      </div>
+
+      <button
+        id={id}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="input-field w-full flex items-center justify-between gap-2 py-1.5 text-left font-mono text-xs"
+      >
+        <span className="truncate text-ink-primary">
+          {value || presetDefault || "Select model…"}
+        </span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-ink-secondary flex-shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Available cloud models"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setOpen(false);
+            }
+          }}
+          className="mt-1.5 rounded-xl border border-subtle bg-elevated/95 backdrop-blur-xl shadow-glass overflow-hidden animate-fade-in"
+        >
+          {/* Search / Custom ID input */}
+          <div className="flex items-center gap-2 px-2.5 h-9 border-b border-subtle bg-surface/60">
+            <Search className="w-3.5 h-3.5 text-ink-secondary flex-shrink-0" />
+            <input
+              ref={searchRef}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (filtered.length > 0 && !trimmedQuery) {
+                    choose(filtered[0].id);
+                  } else if (trimmedQuery) {
+                    const exact = filtered.find(
+                      (m) => m.id.toLowerCase() === trimmedQuery.toLowerCase()
+                    );
+                    choose(exact ? exact.id : filtered[0]?.id || trimmedQuery);
+                  }
+                }
+              }}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="Filter models or type custom ID…"
+              className="w-full bg-transparent text-[11px] font-mono text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Clear model filter"
+                className="text-ink-secondary hover:text-ink-primary"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Filtered Model List */}
+          <div className="max-h-44 overflow-y-auto p-1 space-y-0.5">
+            {filtered.map((m) => {
+              const selected =
+                value && m.id.toLowerCase() === String(value).toLowerCase();
+              const ctxText = formatContextWindow(m.contextWindow);
+              const showSubLabel =
+                m.label && m.label.toLowerCase() !== m.id.toLowerCase();
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="option"
+                  aria-selected={Boolean(selected)}
+                  onClick={() => choose(m.id)}
+                  style={
+                    selected
+                      ? { backgroundColor: "var(--ai-accent-soft)" }
+                      : undefined
+                  }
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${
+                    selected
+                      ? "text-ink-primary"
+                      : "text-ink-secondary hover:bg-surface/70 hover:text-ink-primary"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="font-mono text-[11px] text-ink-primary truncate">
+                      {m.id}
+                    </p>
+                    {showSubLabel && (
+                      <p className="text-[10px] text-ink-secondary truncate">
+                        {m.label}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    {ctxText && (
+                      <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-surface border border-subtle text-ink-secondary">
+                        {ctxText}
+                      </span>
+                    )}
+                    {selected && (
+                      <Check
+                        className="w-3 h-3"
+                        style={{ color: "var(--ai-accent)" }}
+                      />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+
+            {filtered.length === 0 && !trimmedQuery && (
+              <p className="px-2 py-3 text-[11px] text-ink-secondary text-center">
+                No models listed yet.
+              </p>
+            )}
+
+            {/* Manual Custom Model ID option */}
+            {trimmedQuery && !hasExactMatch && (
+              <button
+                type="button"
+                onClick={() => choose(trimmedQuery)}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-[11px] text-ink-primary hover:bg-surface/80 border-t border-subtle mt-1 pt-2"
+              >
+                <PencilLine
+                  className="w-3.5 h-3.5 flex-shrink-0"
+                  style={{ color: "var(--ai-accent)" }}
+                />
+                <span className="truncate">
+                  Use custom ID:{" "}
+                  <span className="font-mono font-medium">{trimmedQuery}</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function AiModeSwitch({ inline = false, onActionDone }) {
   const router = useRouter();
@@ -35,7 +293,10 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
   const cloudModel = useAppStore((s) => s.cloudModel);
   const cloudApiKey = useAppStore((s) => s.cloudApiKey);
   const cloudKeyVerified = useAppStore((s) => s.cloudKeyVerified);
+  const cloudModels = useAppStore((s) => s.cloudModels);
   const setCloudCredentials = useAppStore((s) => s.setCloudCredentials);
+  const setCloudModel = useAppStore((s) => s.setCloudModel);
+  const clearCloudModels = useAppStore((s) => s.clearCloudModels);
   const clearCloudKey = useAppStore((s) => s.clearCloudKey);
   const cloudPopoverOpen = useAppStore((s) => s.cloudPopoverOpen);
   const openCloudPopover = useAppStore((s) => s.openCloudPopover);
@@ -121,9 +382,21 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
   };
 
   const handlePresetClick = (preset) => {
+    if (preset.id !== draftPreset) {
+      clearCloudModels();
+    }
     setDraftPreset(preset.id);
     setDraftModel(preset.defaultModel);
     setFormError("");
+  };
+
+  const handleSelectModel = (modelId) => {
+    setDraftModel(modelId);
+    setFormError("");
+    // Instant sync with Console bar when selecting a model on the active verified preset
+    if (cloudKeyVerified && draftPreset === cloudPreset) {
+      setCloudModel(modelId);
+    }
   };
 
   const handleVerifyAndActivate = async (e) => {
@@ -144,18 +417,25 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
       });
 
       if (res?.ok) {
+        const discoveredModels = Array.isArray(res.models) ? res.models : [];
+        const resolvedModel = res.model || draftModel.trim();
         setCloudCredentials({
           preset: draftPreset,
-          model: res.model || draftModel.trim(),
+          model: resolvedModel,
           apiKey: keyToVerify,
           verified: true,
+          models: discoveredModels,
         });
         setAiMode("cloud", captureSwitchOrigin());
+        setDraftModel(resolvedModel);
         setDraftKey("");
         closeCloudPopover();
         addToast({
           title: `${res.providerLabel || "Cloud LLM"} verified`,
-          description: `Session key active (${maskApiKey(keyToVerify)}) · ${res.model || draftModel}`,
+          description:
+            discoveredModels.length > 0
+              ? `${maskApiKey(keyToVerify)} · ${resolvedModel} (${discoveredModels.length} models discovered)`
+              : `Session key active (${maskApiKey(keyToVerify)}) · ${resolvedModel}`,
           variant: "success",
         });
         onActionDone?.();
@@ -258,25 +538,17 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
         </div>
       </div>
 
-      {/* Editable Model Input */}
-      <div>
-        <label
-          htmlFor={inline ? "mobile-byok-model" : "byok-model"}
-          className="block font-mono text-[10px] uppercase tracking-wider text-ink-secondary mb-1"
-        >
-          Model
-        </label>
-        <input
-          id={inline ? "mobile-byok-model" : "byok-model"}
-          type="text"
-          value={draftModel}
-          onChange={(e) => setDraftModel(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-          className="input-field font-mono text-xs py-1.5"
-          placeholder="llama-3.3-70b-versatile"
-        />
-      </div>
+      {/* Searchable Model Combobox (populated dynamically from verify-cloud) */}
+      <ModelCombobox
+        id={inline ? "mobile-byok-model" : "byok-model"}
+        value={draftModel}
+        models={draftPreset === cloudPreset ? cloudModels : []}
+        presetDefault={
+          CLOUD_PRESETS.find((p) => p.id === draftPreset)?.defaultModel ||
+          "llama-3.3-70b-versatile"
+        }
+        onSelect={handleSelectModel}
+      />
 
       {/* Password API Key Input (never echoed in plain text once saved) */}
       <div>

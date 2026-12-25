@@ -53,12 +53,186 @@ const CLOUD_PROVIDER_PRESETS = Object.freeze({
 
 const ALLOWED_PRESET_IDS = Object.freeze(Object.keys(CLOUD_PROVIDER_PRESETS));
 
+// Ollama-only & unsupported OpenAI fields stripped strictly for Cloud providers
+const CLOUD_STRIPPED_PARAMS = Object.freeze([
+  'format',
+  'keep_alive',
+  'options',
+  'think',
+  'logprobs',
+  'top_logprobs',
+  'logit_bias',
+]);
+
+const SENTINEL_MODELS = new Set(['demo-simulator', 'rule-based-fallback']);
+
+// Per-provider non-chat model filters
+const PROVIDER_EXCLUDE_PATTERNS = Object.freeze({
+  groq: /(whisper|tts|playai|orpheus|guard|safeguard)/i,
+  openai: /(embedding|whisper|tts|dall-e|moderation|sora|image|transcribe|realtime|babbage|davinci)/i,
+  gemini: /(embedding|imagen|veo|aqa|tts|lyria)/i,
+  openrouter: /(embedding|whisper|tts|dall-e|moderation|sora|imagen|veo|lyria)/i,
+});
+
 // Shared client pool ONLY for server-configured env clients (NEVER caches per-request BYOK keys)
 const _serverClients = new Map();
 
 const sanitizeModelName = (name) => {
   if (!name || typeof name !== 'string') return '';
-  return name.replace(/[\u2010-\u2015\u2212]/g, '-').trim().slice(0, 120);
+  const cleaned = name.replace(/[\u2010-\u2015\u2212]/g, '-').trim().slice(0, 120);
+  if (SENTINEL_MODELS.has(cleaned.toLowerCase())) return '';
+  return cleaned;
+};
+
+const normalizeModelIdForPreset = (presetId, rawId) => {
+  const cleaned = sanitizeModelName(rawId);
+  if (!cleaned) return '';
+  if (presetId === 'gemini') {
+    return cleaned.replace(/^models\//i, '').trim();
+  }
+  return cleaned;
+};
+
+const extractContextWindow = (rawModel) => {
+  const candidates = [
+    rawModel?.context_window,
+    rawModel?.context_length,
+    rawModel?.inputTokenLimit,
+    rawModel?.top_provider?.context_length,
+  ];
+  for (const val of candidates) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) {
+      return Math.round(num);
+    }
+  }
+  return null;
+};
+
+/**
+ * Normalizes and filters provider `/models` payloads into chat-ready
+ * `[{ id, label, contextWindow }]` entries with the user's preferred model
+ * (if available) or preset default model pinned first.
+ */
+const normalizeProviderModels = (presetId, rawList, preferredModel = '') => {
+  const preset = CLOUD_PROVIDER_PRESETS[String(presetId || '').toLowerCase()] || null;
+  const pid = preset ? preset.id : String(presetId || '').toLowerCase();
+  const excludePattern = PROVIDER_EXCLUDE_PATTERNS[pid] || null;
+
+  const list = Array.isArray(rawList) ? rawList : [];
+  const seen = new Set();
+  const normalized = [];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.active === false) continue;
+
+    const rawId = String(item.id || item.name || '').trim();
+    if (!rawId) continue;
+
+    const id = normalizeModelIdForPreset(pid, rawId);
+    if (!id) continue;
+
+    if (excludePattern && excludePattern.test(id)) continue;
+
+    if (pid === 'openrouter') {
+      const arch = item.architecture;
+      if (arch && Array.isArray(arch.output_modalities) && arch.output_modalities.length > 0) {
+        const hasTextOut = arch.output_modalities.some(
+          (m) => String(m || '').toLowerCase() === 'text'
+        );
+        if (!hasTextOut) continue;
+      } else if (arch && typeof arch.modality === 'string' && arch.modality.includes('->')) {
+        const outPart = arch.modality.split('->')[1] || '';
+        if (!/text/i.test(outPart)) continue;
+      }
+    }
+
+    const dedupeKey = id.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const rawLabel = String(item.displayName || item.name || '').trim();
+    const label =
+      rawLabel && rawLabel !== rawId && !/^models\//i.test(rawLabel) ? rawLabel : id;
+
+    normalized.push({
+      id,
+      label,
+      contextWindow: extractContextWindow(item),
+    });
+  }
+
+  // Sort alphabetically by model id
+  normalized.sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()));
+
+  // Pin user's selected model (if present) or preset's recommended default model at the top
+  const preferredId = normalizeModelIdForPreset(pid, preferredModel);
+  const defaultId = preset ? normalizeModelIdForPreset(pid, preset.defaultModel) : '';
+
+  const pinTargets = [];
+  if (preferredId) pinTargets.push(preferredId.toLowerCase());
+  if (defaultId && defaultId.toLowerCase() !== preferredId.toLowerCase()) {
+    pinTargets.push(defaultId.toLowerCase());
+  }
+
+  if (pinTargets.length > 0) {
+    const pinned = [];
+    const rest = [];
+    const byLower = new Map(normalized.map((entry) => [entry.id.toLowerCase(), entry]));
+    const pinnedKeys = new Set();
+
+    for (const targetKey of pinTargets) {
+      const found = byLower.get(targetKey);
+      if (found && !pinnedKeys.has(targetKey)) {
+        pinned.push(found);
+        pinnedKeys.add(targetKey);
+      }
+    }
+
+    for (const entry of normalized) {
+      if (!pinnedKeys.has(entry.id.toLowerCase())) {
+        rest.push(entry);
+      }
+    }
+
+    return [...pinned, ...rest];
+  }
+
+  return normalized;
+};
+
+/**
+ * Strips Ollama-only and unsupported OpenAI parameters before dispatching to Cloud providers,
+ * and ensures `response_format` uses compatible `{ type: 'json_object' }` (never strict json_schema).
+ */
+const sanitizeChatRequestPayload = (payload, provider = 'ollama') => {
+  const clean = { ...(payload || {}) };
+  if (provider === 'cloud') {
+    for (const key of CLOUD_STRIPPED_PARAMS) {
+      delete clean[key];
+    }
+    if (clean.response_format) {
+      clean.response_format = { type: 'json_object' };
+    }
+  }
+  return clean;
+};
+
+/**
+ * Formats a concise, key-scrubbed upstream LLM error string (including HTTP status when present).
+ */
+const formatScrubbedProviderError = (err, rawKey) => {
+  const status = err?.status ?? err?.statusCode ?? err?.response?.status ?? null;
+  const rawMsg =
+    err?.error?.message ||
+    err?.response?.data?.error?.message ||
+    err?.message ||
+    'Upstream LLM request failed';
+  const scrubbed = sanitizeSecretText(rawMsg, rawKey).replace(/\s+/g, ' ').trim();
+  const hasStatusPrefix = status && new RegExp(`\\b${status}\\b`).test(scrubbed);
+  const combined = status && !hasStatusPrefix ? `HTTP ${status}: ${scrubbed}` : scrubbed;
+  return combined.length > 240 ? `${combined.slice(0, 237)}...` : combined;
 };
 
 /**
@@ -190,11 +364,15 @@ const hasServerCloudApiKey = () => {
 
 const hasCloudApiKey = (override) => Boolean(override?.apiKey) || hasServerCloudApiKey();
 
-const getCloudModel = (override) =>
-  sanitizeModelName(override?.model) ||
-  override?.preset?.defaultModel ||
-  sanitizeModelName(process.env.LLM_MODEL) ||
-  DEFAULT_CLOUD_MODEL;
+const getCloudModel = (override) => {
+  const presetId = override?.preset?.id || '';
+  const raw =
+    sanitizeModelName(override?.model) ||
+    override?.preset?.defaultModel ||
+    sanitizeModelName(process.env.LLM_MODEL) ||
+    DEFAULT_CLOUD_MODEL;
+  return presetId === 'gemini' ? normalizeModelIdForPreset('gemini', raw) : raw;
+};
 
 const inferCloudProviderLabel = (baseUrl = getCloudApiBaseUrl(), override) => {
   if (override?.preset?.label) return override.preset.label;
@@ -220,7 +398,12 @@ const getCloudInfo = (requestedModel, override) => {
 
 const getModelChain = (requestedModel, provider = 'ollama', override = null) => {
   if (provider === 'cloud') {
-    const primary = sanitizeModelName(requestedModel) || getCloudModel(override);
+    const baseUrl = getCloudApiBaseUrl(override);
+    const isGemini =
+      override?.preset?.id === 'gemini' ||
+      String(baseUrl || '').toLowerCase().includes('generativelanguage.googleapis.com');
+    const rawPrimary = sanitizeModelName(requestedModel) || getCloudModel(override);
+    const primary = isGemini ? normalizeModelIdForPreset('gemini', rawPrimary) : rawPrimary;
     return [primary];
   }
 
@@ -258,17 +441,28 @@ const getClient = (provider = 'ollama', override = null) => {
   const isCloud = provider === 'cloud';
   const timeout = parseInt(process.env.LLM_TIMEOUT_MS, 10) || (isCloud ? 45000 : 90000);
 
+  const nativeFetch =
+    typeof globalThis.fetch === 'function'
+      ? (...args) => globalThis.fetch(...args)
+      : undefined;
+
   if (isCloud && override?.apiKey) {
+    const baseURL = getCloudApiBaseUrl(override);
+    const isOpenRouter =
+      override?.preset?.id === 'openrouter' || baseURL.toLowerCase().includes('openrouter.ai');
     return new OpenAI({
-      baseURL: getCloudApiBaseUrl(override),
+      baseURL,
       apiKey: override.apiKey,
       timeout,
       maxRetries: 0,
+      ...(nativeFetch ? { fetch: nativeFetch } : {}),
+      ...(isOpenRouter ? { defaultHeaders: { 'X-Title': 'Resilify AI' } } : {}),
     });
   }
 
   const baseURL = isCloud ? getCloudApiBaseUrl(override) : getOllamaOpenAIBaseUrl();
   const apiKey = isCloud ? String(process.env.LLM_API_KEY || '').trim() : DEFAULT_OLLAMA_API_KEY;
+  const isOpenRouter = isCloud && baseURL.toLowerCase().includes('openrouter.ai');
   const cacheKey = `${provider}|${baseURL}|${timeout}|${Boolean(apiKey)}`;
 
   if (!_serverClients.has(cacheKey)) {
@@ -279,6 +473,8 @@ const getClient = (provider = 'ollama', override = null) => {
         apiKey,
         timeout,
         maxRetries: 0,
+        ...(nativeFetch ? { fetch: nativeFetch } : {}),
+        ...(isOpenRouter ? { defaultHeaders: { 'X-Title': 'Resilify AI' } } : {}),
       })
     );
   }
@@ -517,37 +713,105 @@ const resolveAiProvider = async ({
 
 /**
  * Verifies a BYOK Cloud API key against the hardcoded preset's `/models` endpoint
- * (falling back to a 1-token chat completion check if `/models` isn't supported).
- * Never logs or returns the raw API key.
+ * (for OpenRouter, queries `/models/user` with fallback to `/models`; falls back to a
+ * 1-token chat completion check if `/models` isn't supported) and returns a normalized,
+ * chat-ready `models` catalog (`[{ id, label, contextWindow }]`).
+ * Never logs, caches, or returns the raw API key.
  */
 const verifyCloudCredentials = async ({ presetName, model, apiKey, signal }) => {
   const preset = resolveCloudPreset(presetName);
-  const chosenModel = sanitizeModelName(model) || preset.defaultModel;
+  const requestedModel = normalizeModelIdForPreset(preset.id, model);
+  const chosenModel = requestedModel || preset.defaultModel;
   const trimmedKey = String(apiKey || '').trim();
 
   if (!trimmedKey || /[\r\n\s]/.test(trimmedKey)) {
     throw new AppError('A valid Cloud API key is required.', 400, 'INVALID_API_KEY_FORMAT');
   }
 
-  const { signal: probeSignal, cleanup } = createTimeoutSignal(6500, signal);
+  const { signal: probeSignal, cleanup } = createTimeoutSignal(8000, signal);
 
-  try {
-    // 1. Lightweight /models GET probe (zero token cost)
-    const modelsRes = await fetch(`${preset.baseUrl}/models`, {
+  const authHeaders = {
+    Authorization: `Bearer ${trimmedKey}`,
+    Accept: 'application/json',
+    ...(preset.id === 'openrouter' ? { 'X-Title': 'Resilify AI' } : {}),
+  };
+
+  const fetchModelList = async (url) => {
+    const res = await fetch(url, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${trimmedKey}`,
-        Accept: 'application/json',
-      },
+      headers: authHeaders,
       signal: probeSignal,
     });
+    return res;
+  };
+
+  const parseRawModels = async (res) => {
+    try {
+      const json = await res.json();
+      if (Array.isArray(json?.data)) return json.data;
+      if (Array.isArray(json?.models)) return json.models;
+      if (Array.isArray(json)) return json;
+      return [];
+    } catch {
+      return [];
+    }
+  };
+
+  const fallbackModelEntry = {
+    id: chosenModel,
+    label: chosenModel,
+    contextWindow: null,
+  };
+
+  try {
+    // 1. Lightweight /models GET probe (OpenRouter queries /models/user first, falling back to /models)
+    let modelsRes;
+    let rawModels = [];
+
+    if (preset.id === 'openrouter') {
+      modelsRes = await fetchModelList(`${preset.baseUrl}/models/user`);
+      if (modelsRes.status === 401 || modelsRes.status === 403) {
+        throw new AppError(
+          `${preset.label} rejected the provided API key (HTTP ${modelsRes.status}).`,
+          401,
+          'INVALID_CLOUD_API_KEY'
+        );
+      }
+      if (modelsRes.ok) {
+        rawModels = await parseRawModels(modelsRes);
+        if (rawModels.length === 0) {
+          const allRes = await fetchModelList(`${preset.baseUrl}/models`);
+          if (allRes.ok) {
+            rawModels = await parseRawModels(allRes);
+          }
+        }
+      } else {
+        modelsRes = await fetchModelList(`${preset.baseUrl}/models`);
+        if (modelsRes.ok) {
+          rawModels = await parseRawModels(modelsRes);
+        }
+      }
+    } else {
+      modelsRes = await fetchModelList(`${preset.baseUrl}/models`);
+      if (modelsRes.ok) {
+        rawModels = await parseRawModels(modelsRes);
+      }
+    }
 
     if (modelsRes.ok) {
+      const discovered = normalizeProviderModels(preset.id, rawModels, requestedModel);
+      const models = discovered.length > 0 ? discovered : [fallbackModelEntry];
+      const hasRequested =
+        requestedModel &&
+        models.some((m) => m.id.toLowerCase() === requestedModel.toLowerCase());
+      const resolvedModel = hasRequested ? requestedModel : models[0].id;
+
       return {
         ok: true,
         preset: preset.id,
         providerLabel: preset.label,
-        model: chosenModel,
+        model: resolvedModel,
+        models,
       };
     }
 
@@ -559,49 +823,47 @@ const verifyCloudCredentials = async ({ presetName, model, apiKey, signal }) => 
       );
     }
 
-    // 2. Some OpenAI-compatible endpoints restrict /models — fallback to 1-token probe
-    if (modelsRes.status === 404 || modelsRes.status === 405) {
-      const chatRes = await fetch(`${preset.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${trimmedKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: chosenModel,
-          max_tokens: 1,
-          temperature: 0,
-          messages: [{ role: 'user', content: 'ok' }],
-        }),
-        signal: probeSignal,
-      });
+    // 2. Fallback to 1-token chat probe when a provider rejects /models
+    const chatRes = await fetch(`${preset.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(
+        sanitizeChatRequestPayload(
+          {
+            model: chosenModel,
+            max_tokens: 1,
+            temperature: 0,
+            messages: [{ role: 'user', content: 'ok' }],
+          },
+          'cloud'
+        )
+      ),
+      signal: probeSignal,
+    });
 
-      if (chatRes.ok) {
-        return {
-          ok: true,
-          preset: preset.id,
-          providerLabel: preset.label,
-          model: chosenModel,
-        };
-      }
+    if (chatRes.ok) {
+      return {
+        ok: true,
+        preset: preset.id,
+        providerLabel: preset.label,
+        model: chosenModel,
+        models: [fallbackModelEntry],
+      };
+    }
 
-      if (chatRes.status === 401 || chatRes.status === 403) {
-        throw new AppError(
-          `${preset.label} rejected the provided API key (HTTP ${chatRes.status}).`,
-          401,
-          'INVALID_CLOUD_API_KEY'
-        );
-      }
-
+    if (chatRes.status === 401 || chatRes.status === 403) {
       throw new AppError(
-        `${preset.label} verification failed with HTTP ${chatRes.status}.`,
-        502,
-        'CLOUD_PROVIDER_ERROR'
+        `${preset.label} rejected the provided API key (HTTP ${chatRes.status}).`,
+        401,
+        'INVALID_CLOUD_API_KEY'
       );
     }
 
     throw new AppError(
-      `${preset.label} returned HTTP ${modelsRes.status} during verification.`,
+      `${preset.label} verification failed with HTTP ${chatRes.status}.`,
       502,
       'CLOUD_PROVIDER_ERROR'
     );
@@ -710,19 +972,21 @@ const generateCompletion = async ({
       throw createAbortError(signal.reason);
     }
 
-    const requestBody = {
-      model: chosenModel,
-      temperature,
-      max_tokens: maxTokens,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-    };
-
-    if (jsonMode && provider === 'cloud') {
-      requestBody.response_format = { type: 'json_object' };
-    }
+    const requestBody = sanitizeChatRequestPayload(
+      {
+        model: chosenModel,
+        temperature,
+        max_tokens: maxTokens,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        ...(jsonMode && provider === 'cloud'
+          ? { response_format: { type: 'json_object' } }
+          : {}),
+      },
+      provider
+    );
 
     try {
       const response = await ai.chat.completions.create(
@@ -737,7 +1001,7 @@ const generateCompletion = async ({
         throw createAbortError(signal?.reason || err.message);
       }
 
-      if (requestBody.response_format && err.status === 400) {
+      if (requestBody.response_format && (err.status === 400 || err.status === 422)) {
         try {
           delete requestBody.response_format;
           const retryRes = await ai.chat.completions.create(
@@ -749,10 +1013,12 @@ const generateCompletion = async ({
           if (isAbortError(retryErr, signal)) {
             throw createAbortError(signal?.reason || retryErr.message);
           }
-          lastError = new Error(sanitizeSecretText(retryErr.message, override?.apiKey));
+          lastError = new Error(formatScrubbedProviderError(retryErr, override?.apiKey));
+          lastError.status = retryErr?.status ?? retryErr?.statusCode;
         }
       } else {
-        lastError = new Error(sanitizeSecretText(err.message, override?.apiKey));
+        lastError = new Error(formatScrubbedProviderError(err, override?.apiKey));
+        lastError.status = err?.status ?? err?.statusCode;
       }
 
       if (i < candidates.length - 1) {
@@ -888,6 +1154,7 @@ const streamCompletion = async ({
   override = null,
   maxTokens = 1024,
   temperature = 0.2,
+  jsonMode = false,
   onDelta,
   signal,
 }) => {
@@ -908,18 +1175,26 @@ const streamCompletion = async ({
     let emittedAny = false;
     let fullText = '';
 
-    try {
+    const requestBody = sanitizeChatRequestPayload(
+      {
+        model: chosenModel,
+        temperature,
+        max_tokens: maxTokens,
+        stream: true,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        ...(jsonMode && provider === 'cloud'
+          ? { response_format: { type: 'json_object' } }
+          : {}),
+      },
+      provider
+    );
+
+    const consumeStream = async (body) => {
       const stream = await ai.chat.completions.create(
-        {
-          model: chosenModel,
-          temperature,
-          max_tokens: maxTokens,
-          stream: true,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        },
+        body,
         signal ? { signal } : undefined
       );
 
@@ -940,11 +1215,32 @@ const streamCompletion = async ({
       }
 
       return { text: fullText, modelUsed: chosenModel };
+    };
+
+    try {
+      return await consumeStream(requestBody);
     } catch (err) {
       if (isAbortError(err, signal)) {
         throw createAbortError(signal?.reason || err.message);
       }
-      lastError = new Error(sanitizeSecretText(err.message, override?.apiKey));
+
+      // Retry without response_format once if a Cloud provider rejects json_object in stream mode
+      if (!emittedAny && requestBody.response_format && (err.status === 400 || err.status === 422)) {
+        try {
+          delete requestBody.response_format;
+          return await consumeStream(requestBody);
+        } catch (retryErr) {
+          if (isAbortError(retryErr, signal)) {
+            throw createAbortError(signal?.reason || retryErr.message);
+          }
+          lastError = new Error(formatScrubbedProviderError(retryErr, override?.apiKey));
+          lastError.status = retryErr?.status ?? retryErr?.statusCode;
+        }
+      } else {
+        lastError = new Error(formatScrubbedProviderError(err, override?.apiKey));
+        lastError.status = err?.status ?? err?.statusCode;
+      }
+
       if (!emittedAny && i < candidates.length - 1) {
         console.warn(
           `[AiService] Stream model '${chosenModel}' failed (${lastError.message}); falling back to '${candidates[i + 1]}'.`
@@ -965,10 +1261,15 @@ module.exports = {
   DEFAULT_CLOUD_BASE_URL,
   DEFAULT_CLOUD_MODEL,
   CLOUD_PROVIDER_PRESETS,
+  CLOUD_STRIPPED_PARAMS,
   ALLOWED_PRESET_IDS,
   resolveCloudPreset,
   extractByokOverride,
   sanitizeSecretText,
+  formatScrubbedProviderError,
+  sanitizeChatRequestPayload,
+  normalizeProviderModels,
+  normalizeModelIdForPreset,
   getClient,
   getConfiguredProviderMode,
   getOllamaOpenAIBaseUrl,

@@ -9,12 +9,12 @@
  */
 import Head from "next/head";
 import Link from "next/link";
-import { ArrowRight, Cpu, Database, Terminal } from "lucide-react";
+import { ArrowRight, Cloud, Cpu, Database, Terminal } from "lucide-react";
 import LuminousHalo from "../components/LuminousHalo";
 import SpotlightCard from "../components/SpotlightCard";
 import ResilifyLogo from "../components/ResilifyLogo";
 import ErrorBoundary from "../components/ErrorBoundary";
-import { useAppStore } from "../store/useAppStore";
+import { getEffectiveRuntimeStatus, useAppStore } from "../store/useAppStore";
 
 const PIPELINE_STAGES = [
   {
@@ -49,14 +49,27 @@ const PIPELINE_STAGES = [
 
 export default function OverviewPage() {
   const systemHealth = useAppStore((s) => s.systemHealth);
+  const aiMode = useAppStore((s) => s.aiMode);
+  const cloudPreset = useAppStore((s) => s.cloudPreset);
+  const cloudModel = useAppStore((s) => s.cloudModel);
+  const cloudApiKey = useAppStore((s) => s.cloudApiKey);
+  const cloudKeyVerified = useAppStore((s) => s.cloudKeyVerified);
+  const cloudModels = useAppStore((s) => s.cloudModels);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const activePipelineRunning = useAppStore((s) => s.activePipelineRunning);
   const openCommandPalette = useAppStore((s) => s.openCommandPalette);
 
-  const runtime = systemHealth?.runtime || {};
-  const ollama = systemHealth?.ollama || {};
   const mongo = systemHealth?.mongodb || {};
-  const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
+  const effective = getEffectiveRuntimeStatus({
+    systemHealth,
+    aiMode,
+    cloudPreset,
+    cloudModel,
+    cloudApiKey,
+    cloudKeyVerified,
+    cloudModels,
+    selectedModel,
+  });
 
   const handleExplorePipeline = (e) => {
     e.preventDefault();
@@ -163,9 +176,9 @@ export default function OverviewPage() {
               <div className="inline-flex items-center gap-2">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    systemHealth?.status === "ok"
+                    effective.status === "ok"
                       ? "bg-accent-primary"
-                      : systemHealth?.status === "degraded"
+                      : effective.status === "degraded"
                       ? "bg-status-warn"
                       : "bg-status-error"
                   }`}
@@ -174,7 +187,7 @@ export default function OverviewPage() {
                   System
                 </span>
                 <span className="text-ink-primary font-medium capitalize">
-                  {systemHealth?.status || "checking"}
+                  {effective.status === "ok" ? "operational" : effective.status}
                 </span>
               </div>
 
@@ -191,24 +204,24 @@ export default function OverviewPage() {
               </div>
 
               <div className="inline-flex items-center gap-2">
-                <Cpu className="w-3.5 h-3.5 text-accent-secondary" strokeWidth={1.75} />
+                {effective.mode === "cloud" ? (
+                  <Cloud className="w-3.5 h-3.5 text-accent-secondary" strokeWidth={1.75} />
+                ) : (
+                  <Cpu className="w-3.5 h-3.5 text-accent-secondary" strokeWidth={1.75} />
+                )}
                 <span className="text-ink-secondary">
-                  {runtime.mode === "cloud" ? "Cloud AI" : "AI Runtime"}
+                  {effective.mode === "cloud" ? "Cloud AI" : "AI Runtime"}
                 </span>
                 <span className="font-mono text-ink-primary">
-                  {runtime.mode === "ollama"
-                    ? `Local Ollama (${modelCount || 1} model${modelCount === 1 ? "" : "s"})`
-                    : runtime.mode === "cloud"
-                    ? runtime.providerLabel || "Cloud LLM"
-                    : "Demo Mode ready"}
+                  {effective.providerLabel}
                 </span>
               </div>
 
-              {selectedModel && (
+              {effective.activeModel && effective.activeModel !== "demo-simulator" && (
                 <div className="hidden sm:inline-flex items-center gap-1.5 text-ink-secondary">
                   <span>·</span>
                   <span className="font-mono text-[11px] text-ink-primary truncate max-w-[210px]">
-                    {selectedModel}
+                    {effective.activeModel}
                   </span>
                 </div>
               )}

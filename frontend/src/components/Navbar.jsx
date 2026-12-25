@@ -15,7 +15,7 @@ import { useRouter } from "next/router";
 import { Sun, Moon, Search, Menu, X, Cpu, Cloud, Sparkles, Database } from "lucide-react";
 import ResilifyLogo from "./ResilifyLogo";
 import AiModeSwitch from "./AiModeSwitch";
-import { useAppStore } from "../store/useAppStore";
+import { getEffectiveRuntimeStatus, useAppStore } from "../store/useAppStore";
 
 export const NAV_ITEMS = [
   { label: "Overview", href: "/", match: (r) => r.pathname === "/" },
@@ -43,41 +43,45 @@ export const NAV_ITEMS = [
 
 function QuietHealthDot() {
   const systemHealth = useAppStore((s) => s.systemHealth);
+  const aiMode = useAppStore((s) => s.aiMode);
+  const cloudPreset = useAppStore((s) => s.cloudPreset);
+  const cloudModel = useAppStore((s) => s.cloudModel);
+  const cloudApiKey = useAppStore((s) => s.cloudApiKey);
+  const cloudKeyVerified = useAppStore((s) => s.cloudKeyVerified);
+  const cloudModels = useAppStore((s) => s.cloudModels);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const [tooltipOpen, setTooltipOpen] = useState(false);
 
-  const runtime = systemHealth?.runtime || {};
-  const ollama = systemHealth?.ollama || {};
   const mongo = systemHealth?.mongodb || {};
-  const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
+  const effective = getEffectiveRuntimeStatus({
+    systemHealth,
+    aiMode,
+    cloudPreset,
+    cloudModel,
+    cloudApiKey,
+    cloudKeyVerified,
+    cloudModels,
+    selectedModel,
+  });
 
   let dotClass = "bg-ink-secondary/50";
   let statusLabel = "Checking";
-  if (systemHealth?.status === "ok") {
+  if (effective.status === "ok") {
     dotClass = "bg-accent-primary";
     statusLabel = "Operational";
-  } else if (systemHealth?.status === "degraded") {
+  } else if (effective.status === "degraded") {
     dotClass = "bg-status-warn";
     statusLabel = "Degraded";
-  } else if (systemHealth?.status === "offline") {
+  } else if (effective.status === "offline") {
     dotClass = "bg-status-error/85";
     statusLabel = "Offline";
   }
 
   const ProviderIcon =
-    runtime.mode === "cloud" ? Cloud : runtime.mode === "ollama" ? Cpu : Sparkles;
+    effective.mode === "cloud" ? Cloud : effective.mode === "ollama" ? Cpu : Sparkles;
 
-  const providerValue =
-    runtime.mode === "ollama"
-      ? `${runtime.providerLabel || "Local Ollama"} (${modelCount || 1})`
-      : runtime.mode === "cloud"
-      ? runtime.providerLabel || "Cloud LLM"
-      : runtime.mode === "demo"
-      ? "Demo Mode"
-      : "Checking…";
-
-  const activeModelDisplay =
-    runtime.mode === "demo" ? "demo-simulator" : selectedModel || runtime.activeModel;
+  const providerValue = effective.providerLabel;
+  const activeModelDisplay = effective.activeModel;
 
   return (
     <div
@@ -93,7 +97,7 @@ function QuietHealthDot() {
         className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:bg-ink-primary/[0.06] transition-colors"
       >
         <span className="relative flex h-1.5 w-1.5">
-          {systemHealth?.status === "ok" && (
+          {effective.status === "ok" && (
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-primary opacity-55" />
           )}
           <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${dotClass}`} />
@@ -111,9 +115,9 @@ function QuietHealthDot() {
             </span>
             <span
               className={`text-[11px] font-medium ${
-                systemHealth?.status === "ok"
+                effective.status === "ok"
                   ? "text-accent-primary"
-                  : systemHealth?.status === "degraded"
+                  : effective.status === "degraded"
                   ? "text-status-warn"
                   : "text-status-error"
               }`}
@@ -130,8 +134,8 @@ function QuietHealthDot() {
               </span>
               <span
                 className={
-                  runtime.mode === "ollama" || runtime.mode === "cloud"
-                    ? "text-ink-primary font-medium truncate max-w-[140px]"
+                  effective.mode === "ollama" || effective.mode === "cloud"
+                    ? "text-ink-primary font-medium truncate max-w-[148px]"
                     : "text-ink-secondary"
                 }
               >
@@ -155,9 +159,16 @@ function QuietHealthDot() {
 
             {activeModelDisplay && (
               <div className="pt-2 mt-1 border-t border-subtle">
-                <p className="text-[10px] uppercase tracking-wider text-ink-secondary mb-0.5">
-                  Active Model
-                </p>
+                <div className="flex items-center justify-between gap-2 mb-0.5">
+                  <p className="text-[10px] uppercase tracking-wider text-ink-secondary">
+                    Active Model
+                  </p>
+                  {effective.byok && effective.modelCount > 0 && (
+                    <span className="font-mono text-[10px] text-ink-secondary">
+                      {effective.modelCount} available
+                    </span>
+                  )}
+                </div>
                 <p className="font-mono text-[11px] text-ink-primary truncate">
                   {activeModelDisplay}
                 </p>

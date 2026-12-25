@@ -25,13 +25,137 @@ const SESSION_CLOUD_PRESET_KEY = "resilify_cloud_preset";
 const SESSION_CLOUD_MODEL_KEY = "resilify_cloud_model";
 const SESSION_CLOUD_API_KEY = "resilify_session_cloud_key";
 const SESSION_CLOUD_VERIFIED_KEY = "resilify_cloud_verified";
+const SESSION_CLOUD_MODELS_KEY = "resilify_cloud_models";
 
 export const CLOUD_PRESETS = [
-  { id: "groq", label: "Groq", defaultModel: "llama-3.3-70b-versatile" },
-  { id: "openai", label: "OpenAI", defaultModel: "gpt-4o-mini" },
-  { id: "openrouter", label: "OpenRouter", defaultModel: "meta-llama/llama-3.3-70b-instruct" },
-  { id: "gemini", label: "Gemini", defaultModel: "gemini-2.5-flash" },
+  { id: "groq", label: "Groq", providerLabel: "Groq Cloud", defaultModel: "llama-3.3-70b-versatile" },
+  { id: "openai", label: "OpenAI", providerLabel: "OpenAI", defaultModel: "gpt-4o-mini" },
+  { id: "openrouter", label: "OpenRouter", providerLabel: "OpenRouter", defaultModel: "meta-llama/llama-3.3-70b-instruct" },
+  { id: "gemini", label: "Gemini", providerLabel: "Gemini", defaultModel: "gemini-2.5-flash" },
 ];
+
+const sanitizeCloudModelsList = (list) => {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const id = String(typeof item === "string" ? item : item?.id || "").trim();
+    if (!id) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const label = String(typeof item === "object" && item?.label ? item.label : id).trim() || id;
+    const ctxNum = typeof item === "object" && item?.contextWindow != null ? Number(item.contextWindow) : null;
+    out.push({
+      id,
+      label,
+      contextWindow: Number.isFinite(ctxNum) && ctxNum > 0 ? Math.round(ctxNum) : null,
+    });
+  }
+  return out;
+};
+
+const readSessionCloudModels = () => {
+  const raw = readSession(SESSION_CLOUD_MODELS_KEY, "");
+  if (!raw) return [];
+  try {
+    return sanitizeCloudModelsList(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+};
+
+const writeSessionCloudModels = (models) => {
+  const cleaned = sanitizeCloudModelsList(models);
+  if (cleaned.length === 0) {
+    writeSession(SESSION_CLOUD_MODELS_KEY, null);
+  } else {
+    writeSession(SESSION_CLOUD_MODELS_KEY, JSON.stringify(cleaned));
+  }
+  return cleaned;
+};
+
+/**
+ * Shared effective runtime status helper synchronizing Navbar, MobileDrawer,
+ * Overview readiness strip, and Console with verified session BYOK credentials.
+ */
+export const getEffectiveRuntimeStatus = ({
+  systemHealth,
+  aiMode,
+  cloudPreset,
+  cloudModel,
+  cloudApiKey,
+  cloudKeyVerified,
+  cloudModels = [],
+  selectedModel,
+}) => {
+  const mongo = systemHealth?.mongodb || {};
+  const runtime = systemHealth?.runtime || {};
+  const ollama = systemHealth?.ollama || {};
+  const ollamaCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
+  const presetMeta = CLOUD_PRESETS.find((p) => p.id === cloudPreset) || CLOUD_PRESETS[0];
+
+  const hasVerifiedByok =
+    aiMode === "cloud" && Boolean(cloudApiKey) && Boolean(cloudKeyVerified);
+  const serverAiLive = runtime.mode === "ollama" || runtime.mode === "cloud";
+  const mongoConnected = Boolean(mongo.connected);
+  const isLoading = systemHealth?.status === "loading";
+  const isOffline = systemHealth?.status === "offline";
+
+  let status = "degraded";
+  if (isLoading) status = "loading";
+  else if (isOffline) status = "offline";
+  else if (mongoConnected && (hasVerifiedByok || serverAiLive)) status = "ok";
+
+  const cleanSelected =
+    selectedModel && selectedModel !== "demo-simulator" && selectedModel !== "rule-based-fallback"
+      ? selectedModel
+      : "";
+
+  if (hasVerifiedByok) {
+    const activeModel =
+      cleanSelected || cloudModel || cloudModels[0]?.id || presetMeta.defaultModel;
+    return {
+      status,
+      mode: "cloud",
+      byok: true,
+      providerLabel: `${presetMeta.providerLabel} (BYOK)`,
+      activeModel,
+      modelCount: cloudModels.length,
+    };
+  }
+
+  if (runtime.mode === "ollama") {
+    return {
+      status,
+      mode: "ollama",
+      byok: false,
+      providerLabel: `${runtime.providerLabel || "Local Ollama"} (${ollamaCount || 1})`,
+      activeModel: cleanSelected || runtime.activeModel || ollama.configuredModel || "",
+      modelCount: ollamaCount,
+    };
+  }
+
+  if (runtime.mode === "cloud") {
+    return {
+      status,
+      mode: "cloud",
+      byok: false,
+      providerLabel: runtime.providerLabel || "Cloud LLM",
+      activeModel: cleanSelected || runtime.activeModel || systemHealth?.cloud?.model || "",
+      modelCount: 0,
+    };
+  }
+
+  return {
+    status,
+    mode: isLoading ? "loading" : "demo",
+    byok: false,
+    providerLabel: isLoading ? "Checking…" : "Demo Mode",
+    activeModel: isLoading ? "" : "demo-simulator",
+    modelCount: 0,
+  };
+};
 
 export const maskApiKey = (rawKey) => {
   const key = String(rawKey || "").trim();
@@ -135,6 +259,7 @@ export const useAppStore = create((set, get) => ({
   cloudModel: "llama-3.3-70b-versatile",
   cloudApiKey: "",
   cloudKeyVerified: false,
+  cloudModels: [],
   cloudPopoverOpen: false,
   localNoticeOpen: false,
   modeRipples: [],
@@ -150,16 +275,19 @@ export const useAppStore = create((set, get) => ({
     const storedCloudModel = readSession(SESSION_CLOUD_MODEL_KEY, presetDefault) || presetDefault;
     const storedKey = readSession(SESSION_CLOUD_API_KEY, "");
     const storedVerified = readSession(SESSION_CLOUD_VERIFIED_KEY, "") === "true" && Boolean(storedKey);
+    const storedModels = storedKey ? readSessionCloudModels() : [];
 
     applyAiModeToDom(resolvedMode);
-    set({
+    set((state) => ({
       aiMode: resolvedMode,
       aiModeUserChosen: storedMode === "cloud" || storedMode === "local",
       cloudPreset: validPreset,
       cloudModel: storedCloudModel,
       cloudApiKey: storedKey,
       cloudKeyVerified: storedVerified,
-    });
+      cloudModels: storedModels,
+      selectedModel: resolvedMode === "cloud" ? storedCloudModel : state.selectedModel,
+    }));
   },
 
   setAiMode: (nextMode, rippleOrigin = null) => {
@@ -182,12 +310,18 @@ export const useAppStore = create((set, get) => ({
     const origin = rippleOrigin || fallbackOrigin;
 
     set((state) => {
+      const presetDefault =
+        CLOUD_PRESETS.find((p) => p.id === state.cloudPreset)?.defaultModel ||
+        "llama-3.3-70b-versatile";
       const nextModel =
         resolved === "cloud"
-          ? state.cloudModel || state.systemHealth?.cloud?.model || "llama-3.3-70b-versatile"
+          ? state.cloudModel ||
+            state.cloudModels[0]?.id ||
+            state.systemHealth?.cloud?.model ||
+            presetDefault
           : state.systemHealth?.ollama?.models?.[0]?.name ||
             state.systemHealth?.ollama?.configuredModel ||
-            state.selectedModel;
+            "qwen2.5-coder:1.5b-instruct-q4_K_M";
 
       const nextRipples = shouldRipple
         ? [
@@ -217,7 +351,7 @@ export const useAppStore = create((set, get) => ({
       modeRipples: state.modeRipples.filter((r) => r.id !== id),
     })),
 
-  setCloudCredentials: ({ preset, model, apiKey, verified = true }) => {
+  setCloudCredentials: ({ preset, model, apiKey, verified = true, models }) => {
     const validPreset = CLOUD_PRESETS.some((p) => p.id === preset) ? preset : "groq";
     const presetDefault =
       CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "llama-3.3-70b-versatile";
@@ -231,21 +365,48 @@ export const useAppStore = create((set, get) => ({
       writeSession(SESSION_CLOUD_VERIFIED_KEY, verified ? "true" : "false");
     }
 
+    const nextModels =
+      Array.isArray(models)
+        ? writeSessionCloudModels(models)
+        : validPreset !== get().cloudPreset
+        ? writeSessionCloudModels([])
+        : get().cloudModels;
+
     set((state) => ({
       cloudPreset: validPreset,
       cloudModel: cleanModel,
       cloudApiKey: cleanKey || state.cloudApiKey,
       cloudKeyVerified: cleanKey ? Boolean(verified) : state.cloudKeyVerified,
+      cloudModels: nextModels,
+      selectedModel: cleanModel,
+    }));
+  },
+
+  setCloudModel: (modelId) => {
+    const cleanModel = String(modelId || "").trim();
+    if (!cleanModel || cleanModel === "demo-simulator" || cleanModel === "rule-based-fallback") {
+      return;
+    }
+    writeSession(SESSION_CLOUD_MODEL_KEY, cleanModel);
+    set((state) => ({
+      cloudModel: cleanModel,
       selectedModel: state.aiMode === "cloud" ? cleanModel : state.selectedModel,
     }));
+  },
+
+  clearCloudModels: () => {
+    writeSessionCloudModels([]);
+    set({ cloudModels: [] });
   },
 
   clearCloudKey: () => {
     writeSession(SESSION_CLOUD_API_KEY, null);
     writeSession(SESSION_CLOUD_VERIFIED_KEY, null);
+    writeSessionCloudModels([]);
     set({
       cloudApiKey: "",
       cloudKeyVerified: false,
+      cloudModels: [],
     });
   },
 
@@ -288,6 +449,14 @@ export const useAppStore = create((set, get) => ({
 
   setSelectedModel: (modelName) => {
     const cleaned = String(modelName || "").trim();
+    const state = get();
+    if (state.aiMode === "cloud") {
+      if (cleaned && cleaned !== "demo-simulator" && cleaned !== "rule-based-fallback") {
+        writeSession(SESSION_CLOUD_MODEL_KEY, cleaned);
+        set({ selectedModel: cleaned, cloudModel: cleaned });
+      }
+      return;
+    }
     if (typeof window !== "undefined") {
       try {
         if (cleaned) {
@@ -380,8 +549,11 @@ export const useAppStore = create((set, get) => ({
           error: null,
         },
         selectedModel:
-          (shouldAutoCloud || stateBefore.aiMode === "cloud") && stateBefore.cloudApiKey
-            ? stateBefore.cloudModel || resolvedModel
+          shouldAutoCloud || stateBefore.aiMode === "cloud"
+            ? stateBefore.cloudModel ||
+              stateBefore.cloudModels[0]?.id ||
+              cloud.model ||
+              resolvedModel
             : resolvedModel,
         healthLoading: false,
       });
