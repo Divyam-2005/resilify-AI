@@ -1,161 +1,258 @@
 ﻿/**
- * Resilify AI — Landing Page (/)
- * Professional hero showcasing platform architecture, agent flow, and CTAs.
+ * Resilify AI — Landing Page (/) — Phase 3 Dual-Theme Shell
+ * Transparent sticky navbar smoothly transitions to glass as the user scrolls.
  */
 import Head from "next/head";
-import { useState, useEffect } from "react";
 import Link from "next/link";
-import { getSystemMetrics } from '../services/api';
+import { useEffect, useState } from "react";
+import {
+  Search,
+  Activity,
+  Wrench,
+  ShieldCheck,
+  Cpu,
+  Terminal,
+  ArrowRight,
+  Sparkles,
+} from "lucide-react";
+import { getSystemMetrics } from "../services/api";
+import ResilifyLogo from "../components/ResilifyLogo";
 
-const AgentStep = ({ number, label, description, color }) => (
+const AgentStep = ({ number, label, description, accentClass }) => (
   <div className="flex items-start gap-4">
-    <div className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm border-2 ${color}`}>
+    <div
+      className={`flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-display font-bold text-xs border ${accentClass}`}
+    >
       {number}
     </div>
     <div>
-      <p className="font-semibold text-slate-200">{label}</p>
-      <p className="text-sm text-slate-400 mt-0.5">{description}</p>
+      <p className="font-display font-semibold text-ink-primary">{label}</p>
+      <p className="text-sm text-ink-secondary mt-0.5 leading-relaxed">{description}</p>
     </div>
   </div>
 );
 
-const FeatureCard = ({ icon, title, description }) => (
-  <div className="glass-card p-5 hover:border-blue-500/30 transition-all duration-300 group">
-    <div className="text-2xl mb-3">{icon}</div>
-    <h3 className="font-semibold text-slate-100 mb-2 group-hover:text-blue-400 transition-colors">{title}</h3>
-    <p className="text-sm text-slate-400 leading-relaxed">{description}</p>
+const FeatureCard = ({ icon: Icon, title, description }) => (
+  <div className="glass-card-interactive p-5 group">
+    <div className="w-9 h-9 rounded-xl bg-elevated border border-subtle flex items-center justify-center mb-3.5 text-accent-primary group-hover:border-subtle-hover transition-colors">
+      <Icon className="w-4 h-4" />
+    </div>
+    <h3 className="font-display font-semibold text-ink-primary mb-1.5 group-hover:text-accent-primary transition-colors">
+      {title}
+    </h3>
+    <p className="text-sm text-ink-secondary leading-relaxed">{description}</p>
   </div>
 );
-
 
 export default function LandingPage() {
   const [metrics, setMetrics] = useState(null);
 
   useEffect(() => {
+    let active = true;
     const fetchMetrics = async () => {
       try {
         const data = await getSystemMetrics();
-        if (data.success) {
+        if (active && data?.success) {
           setMetrics(data.metrics);
         }
-      } catch (err) {
-        console.error('Failed to load system metrics:', err);
+      } catch {
+        // Backend offline; keep landing page clean without redirecting
       }
     };
 
     fetchMetrics();
-    const interval = setInterval(fetchMetrics, 10000);
-    return () => clearInterval(interval);
+    const interval = window.setInterval(fetchMetrics, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
   }, []);
+
   return (
     <>
       <Head>
-        <title>Resilify AI — Self-Healing SRE & Incident Management Platform</title>
-        <meta name="description" content="AI-driven incident diagnosis with local LLMs. Resilify AI captures stack traces, runs multi-agent analysis, and generates actionable code patches — all on your laptop." />
+        <title>Resilify AI — Self-Healing SRE &amp; Incident Management Platform</title>
+        <meta
+          name="description"
+          content="AI-driven incident diagnosis with local Ollama LLMs. Resilify AI parses stack traces, streams multi-agent analysis over SSE, and verifies patches in an isolated sandbox."
+        />
       </Head>
 
-      <div className="min-h-screen bg-[#0a0f1e] text-slate-200">
-        {/* ---- Nav ---- */}
-        <nav className="border-b border-slate-800/60 px-6 py-4 flex items-center justify-between sticky top-0 bg-[#0a0f1e]/90 backdrop-blur z-50">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-sm">R</div>
-            <span className="font-bold text-lg tracking-tight">Resilify AI</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link href="/login" className="text-sm text-slate-400 hover:text-slate-200 transition-colors px-3 py-1.5">
-              Sign In
-            </Link>
-            <Link href="/register" className="btn-primary text-sm">
-              Get Started
-            </Link>
-          </div>
-        </nav>
+      <main className="flex-1 bg-canvas text-ink-primary">
+        {/* Hero */}
+        <section className="relative overflow-hidden px-4 sm:px-6 pt-16 pb-20 sm:pt-24 sm:pb-24 max-w-6xl mx-auto text-center">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[560px] h-[300px] rounded-full bg-accent-primary/10 blur-3xl"
+          />
+          <div className="relative z-10">
+            <div className="inline-flex items-center gap-2 bg-surface border border-subtle rounded-full px-4 py-1.5 text-xs text-ink-secondary font-medium mb-8 shadow-calm">
+              <Sparkles className="w-3.5 h-3.5 text-accent-primary" />
+              Powered by Local Ollama — Real-Time SSE &amp; Isolated Sandbox
+            </div>
 
-        {/* ---- Hero ---- */}
-        <section className="px-6 py-24 max-w-6xl mx-auto text-center">
-          <div className="inline-flex items-center gap-2 bg-blue-900/30 border border-blue-700/40 rounded-full px-4 py-1.5 text-xs text-blue-300 font-medium mb-8">
-            <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
-            Powered by Local LLM — Zero API Costs
-          </div>
-          <h1 className="text-5xl md:text-7xl font-extrabold tracking-tight leading-tight mb-6">
-            <span className="gradient-text">Self-Healing SRE</span>
-            <br />
-            <span className="text-slate-100">for Modern Teams</span>
-          </h1>
-          <p className="text-lg md:text-xl text-slate-400 max-w-3xl mx-auto mb-10 leading-relaxed">
-            Resilify AI captures your microservice stack traces, runs a 4-stage multi-agent diagnostic pipeline
-            on a <strong className="text-slate-200">local LLM</strong>, and delivers side-by-side code patches
-            — in real-time, without sending data to the cloud.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href="/register" className="btn-primary text-base px-8 py-3">
-              Launch Console →
-            </Link>
-            <Link href="/login" className="btn-secondary text-base px-8 py-3">
-              Sign In
-            </Link>
+            <h1 className="font-display text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight leading-[1.08] mb-6">
+              <span className="gradient-text">Self-Healing SRE</span>
+              <br />
+              <span className="text-ink-primary">for Calm Incident Recovery</span>
+            </h1>
+
+            <p className="text-base sm:text-lg text-ink-secondary max-w-2xl mx-auto mb-10 leading-relaxed">
+              Resilify AI captures production stack traces, streams a 4-stage multi-agent diagnostic
+              pipeline on a <strong className="text-ink-primary font-semibold">local LLM</strong>,
+              and verifies synthesized patches in an isolated sandbox — with zero cloud API costs.
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-3 justify-center items-center">
+              <Link
+                href="/console"
+                className="btn-primary inline-flex items-center justify-center gap-2 text-sm px-7 py-3 w-full sm:w-auto"
+              >
+                Launch Console
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
+                href="/dashboard"
+                className="btn-secondary inline-flex items-center justify-center gap-2 text-sm px-7 py-3 w-full sm:w-auto"
+              >
+                Explore Telemetry
+              </Link>
+            </div>
           </div>
         </section>
-        {/* ---- Live Telemetry Stats ---- */}
+
+        {/* Live Telemetry Stats */}
         {metrics && (
-          <section className="px-6 py-4 max-w-6xl mx-auto">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-6 glass-card rounded-xl">
-              <div className="text-center md:text-left">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Incidents</p>
-                <p className="text-2xl font-bold text-white mt-1">{metrics.totalIncidents}</p>
+          <section className="px-4 sm:px-6 pb-8 max-w-6xl mx-auto">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-5 sm:p-6 glass-card">
+              <div>
+                <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider">
+                  Total Incidents
+                </p>
+                <p className="font-display text-2xl font-bold text-ink-primary mt-1">
+                  {metrics.totalIncidents}
+                </p>
               </div>
-              <div className="text-center md:text-left">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Resolution Rate</p>
-                <p className="text-2xl font-bold text-emerald-400 mt-1">{metrics.resolutionRate}</p>
+              <div>
+                <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider">
+                  Resolution Rate
+                </p>
+                <p className="font-display text-2xl font-bold text-accent-primary mt-1">
+                  {metrics.resolutionRate}
+                </p>
               </div>
-              <div className="text-center md:text-left">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Avg AI Confidence</p>
-                <p className="text-2xl font-bold text-blue-400 mt-1">{metrics.avgConfidenceScore}%</p>
+              <div>
+                <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider">
+                  Avg AI Confidence
+                </p>
+                <p className="font-display text-2xl font-bold text-accent-secondary mt-1">
+                  {metrics.avgConfidenceScore}%
+                </p>
               </div>
-              <div className="text-center md:text-left">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">System Health</p>
-                <span className="inline-block px-2.5 py-1 mt-1 text-xs font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-800 rounded">
-                  ● {metrics.systemStatus}
+              <div>
+                <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider">
+                  System Health
+                </p>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 mt-1.5 text-xs font-semibold rounded-full ${
+                    metrics.systemStatus === "HEALTHY"
+                      ? "bg-accent-primary/15 text-accent-primary"
+                      : "bg-status-warn/15 text-status-warn"
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                  {metrics.systemStatus}
                 </span>
               </div>
             </div>
           </section>
         )}
 
-        {/* ---- Agent Pipeline ---- */}
-        <section className="px-6 py-16 max-w-4xl mx-auto">
-          <div className="glass-card p-8">
-            <h2 className="text-2xl font-bold text-center mb-8 gradient-text">4-Stage Agent Execution Chain</h2>
-            <div className="flex flex-col gap-6">
-              <AgentStep number="1" label="Log Parser Agent" description="Ingests raw stack traces, categorizes error types and assigns severity levels." color="border-blue-500 text-blue-400" />
-              <div className="border-l-2 border-dashed border-slate-700 ml-5 h-4" />
-              <AgentStep number="2" label="Root Cause Agent" description="Identifies exact file, function, and line number with confidence score (0–100%)." color="border-cyan-500 text-cyan-400" />
-              <div className="border-l-2 border-dashed border-slate-700 ml-5 h-4" />
-              <AgentStep number="3" label="Patch Synthesis Agent" description="Prompts local qwen2.5-coder LLM to generate a safe, clean code fix with diff view." color="border-purple-500 text-purple-400" />
-              <div className="border-l-2 border-dashed border-slate-700 ml-5 h-4" />
-              <AgentStep number="4" label="Monitoring Agent" description="Persists incident to MongoDB Atlas and streams live updates via Socket.IO." color="border-green-500 text-green-400" />
+        {/* 4-Stage Pipeline */}
+        <section className="px-4 sm:px-6 py-12 max-w-4xl mx-auto">
+          <div className="glass-card p-6 sm:p-8">
+            <h2 className="font-display text-2xl font-bold text-center mb-8 gradient-text">
+              4-Stage Agent Execution Pipeline
+            </h2>
+            <div className="flex flex-col gap-5">
+              <AgentStep
+                number="1"
+                label="Log Parser Agent"
+                description="Classifies raw stack traces with Zod-validated JSON and CRITICAL-preserving fallback rules."
+                accentClass="border-accent-secondary/50 bg-accent-secondary/10 text-accent-secondary"
+              />
+              <div className="border-l border-dashed border-subtle ml-4 h-3" />
+              <AgentStep
+                number="2"
+                label="Root Cause Analysis Agent"
+                description="Pinpoints file, function, and line number with calibrated confidence scoring and fix hints."
+                accentClass="border-accent-primary/50 bg-accent-primary/10 text-accent-primary"
+              />
+              <div className="border-l border-dashed border-subtle ml-4 h-3" />
+              <AgentStep
+                number="3"
+                label="Patch Synthesis Agent"
+                description="Streams incremental token deltas over SSE from local Ollama to produce a clean, verified diff."
+                accentClass="border-accent-secondary/50 bg-accent-secondary/10 text-accent-secondary"
+              />
+              <div className="border-l border-dashed border-subtle ml-4 h-3" />
+              <AgentStep
+                number="4"
+                label="Sandbox Verification & Telemetry"
+                description="Runs isolated V8 syntax and assertion tests, persists stage latencies, and updates fleet telemetry."
+                accentClass="border-accent-primary/50 bg-accent-primary/10 text-accent-primary"
+              />
             </div>
           </div>
         </section>
 
-        {/* ---- Features Grid ---- */}
-        <section className="px-6 py-16 max-w-6xl mx-auto">
-          <h2 className="text-3xl font-bold text-center mb-12">Platform Capabilities</h2>
-          <div className="grid md:grid-cols-3 gap-4">
-            <FeatureCard icon="🔍" title="Intelligent Log Analysis" description="Automatically classifies DATABASE_TIMEOUT, AUTH_FAILURE, MEMORY_LEAK and more from raw stack traces." />
-            <FeatureCard icon="⚡" title="Real-Time Streaming" description="Socket.IO pushes live agent progress step-by-step. No frozen UI while the CPU computes." />
-            <FeatureCard icon="🛠️" title="AI Code Patches" description="Git-style side-by-side diff view with original broken code vs. the AI-suggested fix." />
-            <FeatureCard icon="📊" title="Operator Dashboard" description="Metrics grid showing active incidents, severity distribution, and auto-resolution rates." />
-            <FeatureCard icon="🔒" title="JWT Auth & Security" description="bcrypt password hashing (cost 12), Helmet headers, restricted CORS, and zero credential exposure." />
-            <FeatureCard icon="🖥️" title="CPU-First Design" description="Runs qwen2.5-coder:1.5b-q4_K_M — under 2.5 GB RAM. Fallback rule-engine if LLM is offline." />
+        {/* Capabilities Grid */}
+        <section className="px-4 sm:px-6 py-12 max-w-6xl mx-auto">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-center mb-10 text-ink-primary">
+            Platform Capabilities
+          </h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <FeatureCard
+              icon={Search}
+              title="Structured Log Classification"
+              description="Extracts error types, severities, and stack frames with automatic JSON-repair retry on local models."
+            />
+            <FeatureCard
+              icon={Terminal}
+              title="Real-Time SSE Streaming"
+              description="Incremental token deltas, live sandbox stdout, and instant AbortController cancellation."
+            />
+            <FeatureCard
+              icon={Wrench}
+              title="Isolated Sandbox Verification"
+              description="Strict command allowlisting with V8 syntax checks and Node assertion suites in ephemeral temp directories."
+            />
+            <FeatureCard
+              icon={Activity}
+              title="Fleet Telemetry Dashboard"
+              description="Aggregated MongoDB metrics tracking resolution rates, confidence scores, and pipeline latencies."
+            />
+            <FeatureCard
+              icon={ShieldCheck}
+              title="Security-First Architecture"
+              description="JWT auth, bcrypt hashing, Helmet headers, Zod request validation, and zero cloud credential leaks."
+            />
+            <FeatureCard
+              icon={Cpu}
+              title="Local-First & Demo Ready"
+              description="Discovers installed Ollama models dynamically and runs deterministic Demo Mode even when offline."
+            />
           </div>
         </section>
 
-        {/* ---- Footer ---- */}
-        <footer className="border-t border-slate-800/60 px-6 py-8 text-center text-sm text-slate-500">
-          <p>© {new Date().getFullYear()} Resilify AI — Built on Next.js, Express & Ollama</p>
+        {/* Footer */}
+        <footer className="border-t border-subtle px-4 sm:px-6 py-8 mt-8">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-ink-secondary">
+            <ResilifyLogo size={24} showWordmark />
+            <p>© {new Date().getFullYear()} Resilify AI — Built with Next.js, Express &amp; Local Ollama</p>
+          </div>
         </footer>
-      </div>
+      </main>
     </>
   );
 }

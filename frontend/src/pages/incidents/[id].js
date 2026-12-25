@@ -1,13 +1,20 @@
 ﻿/**
  * Resilify AI — Incident Detail Page (/incidents/[id])
- * Full incident report with status controls and patch viewer (Phase 2).
+ * Consolidated api.js, dual-theme CodeDiffViewer, persisted verificationResult, and clean error reporting.
  */
 import Head from "next/head";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import axios from "axios";
-import { verifyIncidentPatch } from "../../services/api";
+import { ArrowLeft, Trash2, FlaskConical } from "lucide-react";
+import {
+  getIncidentById,
+  updateIncidentStatus,
+  deleteIncidentById,
+  verifyIncidentPatch,
+  getStoredToken,
+} from "../../services/api";
+import CodeDiffViewer from "../../components/CodeDiffViewer";
 
 const STATUSES = ["OPEN", "INVESTIGATING", "RESOLVED", "IGNORED"];
 
@@ -20,65 +27,93 @@ export default function IncidentDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [terminalOutput, setTerminalOutput] = useState(null);
-  useEffect(() => {
-    if (!id) return;
-    const token = localStorage.getItem("resilify_token");
-    if (!token) { router.push("/login"); return; }
+  const [error, setError] = useState("");
 
-    axios.get(`${process.env.NEXT_PUBLIC_API_URL}/incidents/${id}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    }).then(({ data }) => setIncident(data.data))
-      .catch(() => router.push("/incidents"))
-      .finally(() => setLoading(false));
+  useEffect(() => {
+    if (!id) return undefined;
+    const token = getStoredToken();
+    if (!token) {
+      router.push("/login");
+      return undefined;
+    }
+
+    let active = true;
+    getIncidentById(id)
+      .then((res) => {
+        if (!active) return;
+        setIncident(res?.data || null);
+        if (res?.data?.verificationResult) {
+          setTerminalOutput(res.data.verificationResult);
+        }
+      })
+      .catch(() => {
+        if (active) router.push("/incidents");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [id, router]);
+
   const handleRunVerification = async () => {
     setIsVerifying(true);
+    setError("");
     try {
-      const data = await verifyIncidentPatch(id, "npm test");
-      if (data.success) {
+      const data = await verifyIncidentPatch(id, "sandbox:verify");
+      if (data?.success) {
         setTerminalOutput(data.verification);
         if (data.incident) setIncident(data.incident);
       }
-    } catch (error) {
-      console.error("Verification failed:", error);
+    } catch (err) {
+      setError(err?.message || "Sandbox verification failed.");
     } finally {
       setIsVerifying(false);
     }
   };
 
-  const updateStatus = async (newStatus) => {
+  const handleUpdateStatus = async (newStatus) => {
     setUpdating(true);
+    setError("");
     try {
-      const token = localStorage.getItem("resilify_token");
-      const { data } = await axios.patch(
-        `${process.env.NEXT_PUBLIC_API_URL}/incidents/${id}/status`,
-        { status: newStatus },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      setIncident(data.data);
-    } catch { }
-    finally { setUpdating(false); }
+      const data = await updateIncidentStatus(id, newStatus);
+      setIncident(data?.data || incident);
+    } catch (err) {
+      setError(err?.message || "Failed to update incident status.");
+    } finally {
+      setUpdating(false);
+    }
   };
 
-  const deleteIncident = async () => {
-    if (!confirm("Delete this incident? This cannot be undone.")) return;
+  const handleDelete = async () => {
+    if (!window.confirm("Delete this incident? This cannot be undone.")) return;
     setDeleting(true);
+    setError("");
     try {
-      const token = localStorage.getItem("resilify_token");
-      await axios.delete(`${process.env.NEXT_PUBLIC_API_URL}/incidents/${id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      await deleteIncidentById(id);
       router.push("/incidents");
-    } catch { setDeleting(false); }
+    } catch (err) {
+      setError(err?.message || "Failed to delete incident.");
+      setDeleting(false);
+    }
   };
 
-  const severityColor = { CRITICAL: "badge-critical", HIGH: "badge-high", MEDIUM: "badge-medium", LOW: "badge-low" };
+  const severityColor = {
+    CRITICAL: "badge-critical",
+    HIGH: "badge-high",
+    MEDIUM: "badge-medium",
+    LOW: "badge-low",
+  };
 
-  if (loading) return (
-    <div className="min-h-screen bg-[#0a0f1e] flex items-center justify-center">
-      <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-    </div>
-  );
+  if (loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center py-24">
+        <div className="w-8 h-8 border-2 border-accent-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -86,102 +121,190 @@ export default function IncidentDetailPage() {
         <title>{incident?.title || "Incident"} — Resilify AI</title>
         <meta name="description" content={`Resilify AI incident report: ${incident?.title}`} />
       </Head>
-      <div className="min-h-screen bg-[#0a0f1e]">
-        <nav className="border-b border-slate-800/60 px-6 py-3.5 flex items-center gap-4 sticky top-0 bg-[#0a0f1e]/95 backdrop-blur z-40">
-          <Link href="/incidents" className="text-xs text-slate-400 hover:text-slate-200 transition-colors">Back to Incidents</Link>
-          <span className="text-slate-700">/</span>
-          <span className="text-xs text-slate-400 truncate">{incident?.title}</span>
-        </nav>
 
-        <main className="px-6 py-8 max-w-4xl mx-auto">
-          <div className="flex flex-col sm:flex-row sm:items-start gap-4 mb-6 justify-between">
-            <div>
-              <h1 className="text-xl font-bold text-slate-100">{incident?.title}</h1>
-              <p className="text-sm text-slate-400 mt-1">{incident?.serviceName} - Created {new Date(incident?.createdAt).toLocaleString()}</p>
-            </div>
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <span className={`text-xs px-2 py-1 rounded font-semibold ${severityColor[incident?.severity]}`}>{incident?.severity}</span>
-              <button id="delete-incident-btn" onClick={deleteIncident} disabled={deleting} className="btn-danger text-xs py-1.5">
-                {deleting ? "Deleting..." : "Delete"}
-              </button>
-            </div>
+      <main className="flex-1 px-4 sm:px-6 py-8 max-w-4xl w-full mx-auto">
+        <div className="mb-5">
+          <Link
+            href="/incidents"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-ink-primary transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Incidents
+          </Link>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-start gap-4 mb-6 justify-between">
+          <div className="min-w-0">
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-ink-primary">
+              {incident?.title}
+            </h1>
+            <p className="text-xs sm:text-sm text-ink-secondary mt-1">
+              <span className="font-mono">{incident?.serviceName}</span> · Created{" "}
+              {incident?.createdAt ? new Date(incident.createdAt).toLocaleString() : "—"}
+              {incident?.modelUsed ? ` · Model: ${incident.modelUsed}` : ""}
+            </p>
           </div>
-
-          <div className="glass-card p-5 mb-5">
-            <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-3">Lifecycle Status</p>
-            <div className="flex flex-wrap gap-2">
-              {STATUSES.map((s) => (
-                <button key={s} id={`status-${s.toLowerCase()}-btn`} onClick={() => updateStatus(s)}
-                  disabled={updating || incident?.status === s}
-                  className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-all ${incident?.status === s ? "bg-blue-600 text-white" : "bg-slate-700/50 text-slate-300 hover:bg-slate-700"} disabled:opacity-60`}>
-                  {s}
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span
+              className={`text-xs px-2.5 py-1 rounded-full font-semibold ${
+                severityColor[incident?.severity] || "badge-medium"
+              }`}
+            >
+              {incident?.severity}
+            </span>
+            <button
+              id="delete-incident-btn"
+              type="button"
+              onClick={handleDelete}
+              disabled={deleting}
+              className="btn-danger inline-flex items-center gap-1.5 text-xs py-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {deleting ? "Deleting..." : "Delete"}
+            </button>
           </div>
+        </div>
 
-          <div className="glass-card p-5 mb-5">
-            <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-3">Raw Log Input</p>
-            <pre className="terminal text-xs text-green-300 whitespace-pre-wrap bg-slate-900 rounded-lg p-4 max-h-60 overflow-y-auto">{incident?.rawLog}</pre>
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 p-3.5 rounded-xl bg-status-error/15 border border-status-error/30 text-status-error text-sm"
+          >
+            {error}
           </div>
+        )}
 
-          <div className="grid md:grid-cols-2 gap-4 mb-5">
-            <div className="glass-card p-5">
-              <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-2">Parsed Error Type</p>
-              <p className="text-sm font-semibold text-amber-400">{incident?.parsedData?.errorType || "-"}</p>
-              <p className="text-xs text-slate-500 mt-1">{incident?.parsedData?.filePath}:{incident?.parsedData?.lineNumber}</p>
-            </div>
-            <div className="glass-card p-5">
-              <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-2">Confidence Score</p>
-              <p className="text-3xl font-bold text-blue-400">{incident?.confidenceScore ?? 0}<span className="text-sm text-slate-500">%</span></p>
-            </div>
-          </div>
-
-          {incident?.rootCause && (
-            <div className="glass-card p-5 mb-5">
-              <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-2">Root Cause Analysis</p>
-              <p className="text-sm text-slate-300 leading-relaxed">{incident.rootCause}</p>
-            </div>
-          )}
-
-          {incident?.proposedPatch && (
-            <div className="glass-card p-5">
-              <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-3">Proposed Patch (Phase 2: Diff View)</p>
-              <pre className="terminal text-xs text-green-300 whitespace-pre-wrap bg-slate-900 rounded-lg p-4 max-h-80 overflow-y-auto">{incident.proposedPatch}</pre>
-            </div>
-          )}
-
-          {/* Sandbox Terminal Panel */}
-          <div className="mt-6 rounded-lg border border-gray-800 bg-gray-900 p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-sm text-gray-400">
-                $ npm test (Sandbox Test Runner)
-              </span>
+        {/* Lifecycle Status */}
+        <div className="glass-card p-5 mb-5">
+          <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-3">
+            Lifecycle Status
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {STATUSES.map((s) => (
               <button
-                onClick={handleRunVerification}
-                disabled={isVerifying}
-                className="flex items-center gap-2 rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:bg-gray-700"
+                key={s}
+                id={`status-${s.toLowerCase()}-btn`}
+                type="button"
+                onClick={() => handleUpdateStatus(s)}
+                disabled={updating || incident?.status === s}
+                className={`text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors ${
+                  incident?.status === s
+                    ? "bg-accent-primary text-canvas font-semibold"
+                    : "bg-elevated text-ink-secondary hover:text-ink-primary border border-subtle"
+                } disabled:opacity-70`}
               >
-                {isVerifying ? "Running Tests..." : "Run Terminal Verification"}
+                {s}
               </button>
-            </div>
+            ))}
+          </div>
+        </div>
 
-            {terminalOutput ? (
-              <div className="space-y-1 overflow-x-auto rounded bg-black p-3 font-mono text-xs text-green-400">
-                <div className="text-gray-500">
-                  [Command]: {terminalOutput.command} | [Duration]: {terminalOutput.duration} | [Exit Code]: {terminalOutput.exitCode}
-                </div>
-                <hr className="my-2 border-gray-800" />
-                <pre>{terminalOutput.stdout || terminalOutput.stderr}</pre>
-              </div>
-            ) : (
-              <div className="font-mono text-xs italic text-gray-500">
-                Click &apos;Run Terminal Verification&apos; to run automated unit tests against the generated patch.
-              </div>
+        {/* Raw Log */}
+        <div className="glass-card p-5 mb-5">
+          <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-3">
+            Raw Log Input
+          </p>
+          <pre className="terminal text-xs text-ink-primary whitespace-pre-wrap surface-code rounded-xl p-4 max-h-60 overflow-y-auto">
+            {incident?.rawLog}
+          </pre>
+        </div>
+
+        {/* Parsed Error & Confidence */}
+        <div className="grid md:grid-cols-2 gap-4 mb-5">
+          <div className="glass-card p-5">
+            <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-2">
+              Parsed Error Type
+            </p>
+            <p className="text-sm font-semibold text-status-warn">
+              {incident?.parsedData?.errorType || "—"}
+            </p>
+            <p className="text-xs font-mono text-ink-secondary mt-1 break-all">
+              {incident?.parsedData?.filePath || "unknown"}:{incident?.parsedData?.lineNumber ?? 0}
+            </p>
+            {incident?.affectedFunction && (
+              <p className="text-xs text-ink-secondary mt-1">
+                Function: <span className="font-mono text-ink-primary">{incident.affectedFunction}</span>
+              </p>
             )}
           </div>
-        </main>
-      </div>
+          <div className="glass-card p-5">
+            <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-2">
+              AI Confidence Score
+            </p>
+            <p className="font-display text-3xl font-bold text-accent-secondary">
+              {incident?.confidenceScore ?? 0}
+              <span className="text-sm text-ink-secondary font-normal">%</span>
+            </p>
+            {incident?.fixHint && (
+              <p className="text-xs text-ink-secondary mt-2 leading-relaxed">{incident.fixHint}</p>
+            )}
+          </div>
+        </div>
+
+        {/* Root Cause */}
+        {incident?.rootCause && (
+          <div className="glass-card p-5 mb-5">
+            <p className="text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-2">
+              Root Cause Analysis
+            </p>
+            <p className="text-sm text-ink-primary leading-relaxed">{incident.rootCause}</p>
+          </div>
+        )}
+
+        {/* Dual-Theme Diff Viewer */}
+        {incident?.proposedPatch && (
+          <div className="mb-5">
+            <CodeDiffViewer
+              original={incident.originalCode || ""}
+              proposed={incident.proposedPatch}
+              filename={incident?.parsedData?.filePath || "patch.js"}
+            />
+          </div>
+        )}
+
+        {/* Isolated Sandbox Verification Panel */}
+        <div className="glass-card p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 font-mono text-xs text-ink-secondary">
+              <FlaskConical className="w-4 h-4 text-accent-primary" />
+              $ sandbox:verify (Isolated Patch Verifier)
+            </span>
+            <button
+              type="button"
+              onClick={handleRunVerification}
+              disabled={isVerifying}
+              className="btn-primary text-xs px-4 py-2 disabled:opacity-60"
+            >
+              {isVerifying ? "Verifying Patch..." : "Run Sandbox Verification"}
+            </button>
+          </div>
+
+          {terminalOutput ? (
+            <div className="space-y-2 overflow-x-auto rounded-xl surface-code p-3.5 font-mono text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-secondary pb-2 border-b border-subtle">
+                <span
+                  className={`px-2 py-0.5 rounded-full font-semibold ${
+                    terminalOutput.success
+                      ? "bg-accent-primary/15 text-accent-primary"
+                      : "bg-status-error/15 text-status-error"
+                  }`}
+                >
+                  {terminalOutput.success ? "PASSED" : "FAILED"} (exit {terminalOutput.exitCode})
+                </span>
+                <span>{terminalOutput.command}</span>
+                <span>· {terminalOutput.duration}</span>
+              </div>
+              <pre className="whitespace-pre-wrap text-ink-primary">
+                {terminalOutput.stdout || terminalOutput.stderr}
+              </pre>
+            </div>
+          ) : (
+            <p className="font-mono text-xs text-ink-secondary">
+              Click &ldquo;Run Sandbox Verification&rdquo; to execute isolated V8 syntax checks and Node assertions against the synthesized patch.
+            </p>
+          )}
+        </div>
+      </main>
     </>
   );
 }

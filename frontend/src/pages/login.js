@@ -1,35 +1,35 @@
 ﻿/**
  * Resilify AI — Login Page (/login)
- * JWT authentication with form validation and error handling.
+ * Consolidated api.js auth + Zustand session hydration + dual-theme UI.
  */
 import Head from "next/head";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/router";
-import axios from "axios";
+import { loginUser } from "../services/api";
+import { useAppStore } from "../store/useAppStore";
+import ResilifyLogo from "../components/ResilifyLogo";
 
 export default function LoginPage() {
   const router = useRouter();
+  const setAuth = useAppStore((s) => s.setAuth);
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
+  const handleChange = (e) =>
+    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      const { data } = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL}/auth/login`,
-        form
-      );
-      localStorage.setItem("resilify_token", data.token);
-      localStorage.setItem("resilify_user", JSON.stringify(data.user));
+      const data = await loginUser(form);
+      setAuth(data.token, data.user);
       router.push("/dashboard");
     } catch (err) {
-      setError(err.response?.data?.message || "Login failed. Please try again.");
+      setError(err.message || "Login failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -41,28 +41,33 @@ export default function LoginPage() {
         <title>Sign In — Resilify AI</title>
         <meta name="description" content="Sign in to your Resilify AI operator console." />
       </Head>
-      <div className="min-h-screen bg-[#0a0f1e] flex items-center justify-center px-4">
+
+      <main className="flex-1 flex items-center justify-center px-4 py-12 bg-canvas">
         <div className="w-full max-w-md">
-          {/* Logo */}
           <div className="text-center mb-8">
-            <div className="inline-flex items-center gap-2 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold">R</div>
-              <span className="font-bold text-xl text-slate-100">Resilify AI</span>
+            <div className="inline-flex justify-center mb-4">
+              <ResilifyLogo size={42} showWordmark />
             </div>
-            <h1 className="text-2xl font-bold text-slate-100">Welcome back</h1>
-            <p className="text-slate-400 text-sm mt-1">Sign in to your operator console</p>
+            <h1 className="font-display text-2xl font-bold text-ink-primary">Welcome back</h1>
+            <p className="text-ink-secondary text-sm mt-1">Sign in to your operator console</p>
           </div>
 
-          {/* Form Card */}
-          <div className="glass-card p-8">
+          <div className="glass-card p-6 sm:p-8">
             {error && (
-              <div className="mb-4 p-3 bg-red-900/30 border border-red-700/50 rounded-lg text-red-400 text-sm">
+              <div
+                role="alert"
+                className="mb-4 p-3 rounded-xl bg-status-error/15 border border-status-error/35 text-status-error text-sm"
+              >
                 {error}
               </div>
             )}
+
             <form onSubmit={handleSubmit} className="space-y-4" id="login-form">
               <div>
-                <label htmlFor="email" className="block text-sm font-medium text-slate-300 mb-1.5">
+                <label
+                  htmlFor="email"
+                  className="block text-xs font-semibold uppercase tracking-wider text-ink-secondary mb-1.5"
+                >
                   Email Address
                 </label>
                 <input
@@ -73,12 +78,16 @@ export default function LoginPage() {
                   required
                   value={form.email}
                   onChange={handleChange}
-                  className="input-dark"
+                  className="input-field text-sm"
                   placeholder="you@company.com"
                 />
               </div>
+
               <div>
-                <label htmlFor="password" className="block text-sm font-medium text-slate-300 mb-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-semibold uppercase tracking-wider text-ink-secondary mb-1.5"
+                >
                   Password
                 </label>
                 <input
@@ -89,39 +98,40 @@ export default function LoginPage() {
                   required
                   value={form.password}
                   onChange={handleChange}
-                  className="input-dark"
+                  className="input-field text-sm"
                   placeholder="••••••••"
                 />
               </div>
+
               <button
                 id="login-submit-btn"
                 type="submit"
                 disabled={loading}
-                className="btn-primary w-full py-3 mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                className="btn-primary w-full py-2.5 mt-2 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {loading ? (
                   <span className="flex items-center justify-center gap-2">
-                    <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                     Signing in...
                   </span>
-                ) : "Sign In"}
+                ) : (
+                  "Sign In"
+                )}
               </button>
             </form>
           </div>
 
-          <p className="text-center text-sm text-slate-500 mt-6">
+          <p className="text-center text-sm text-ink-secondary mt-6">
             No account?{" "}
-            <Link href="/register" className="text-blue-400 hover:text-blue-300 transition-colors font-medium">
+            <Link
+              href="/register"
+              className="text-accent-primary hover:underline font-medium"
+            >
               Create one free
             </Link>
           </p>
-          <p className="text-center mt-3">
-            <Link href="/" className="text-xs text-slate-600 hover:text-slate-400 transition-colors">
-              ← Back to home
-            </Link>
-          </p>
         </div>
-      </div>
+      </main>
     </>
   );
 }

@@ -1,147 +1,243 @@
 /**
- * Resilify AI — Primary Diagnostic Console Page (/console)
+ * Resilify AI — Primary Diagnostic Console (/console)
  *
- * Implements:
- *   - Log ingestion terminal & service selection
- *   - Preset logs loader
- *   - Socket.IO connection for real-time progress & token streaming
- *   - Agent timeline tracking
- *   - Side-by-side original vs. proposed patch diff viewer
+ * Upgraded to native SSE streaming (`streamAnalyzeIncident`), instant cancellation
+ * (`cancelIncidentRun`), Demo Mode toggle, command-palette preset handoff,
+ * shared Layout navbar (fixes invalid `z-45`), and dual-theme semantic tokens.
  */
-
 import Head from "next/head";
 import Link from "next/link";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
-import axios from "axios";
-import { connectSocket, disconnectSocket } from "../services/socket";
+import { Play, Square, Sparkles, Terminal, FlaskConical, ArrowRight } from "lucide-react";
+import {
+  streamAnalyzeIncident,
+  cancelIncidentRun,
+  getStoredToken,
+} from "../services/api";
+import { useAppStore } from "../store/useAppStore";
 import AgentTimeline from "../components/AgentTimeline";
 import CodeDiffViewer from "../components/CodeDiffViewer";
 
 export default function ConsolePage() {
   const router = useRouter();
+  const logInputRef = useRef(null);
+  const sandboxSectionRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const activeIncidentIdRef = useRef(null);
+
+  const presets = useAppStore((s) => s.presets);
+  const fetchPresets = useAppStore((s) => s.fetchPresets);
+  const pendingPreset = useAppStore((s) => s.pendingPreset);
+  const clearPendingPreset = useAppStore((s) => s.clearPendingPreset);
+  const selectedModel = useAppStore((s) => s.selectedModel);
+  const systemHealth = useAppStore((s) => s.systemHealth);
+  const setActivePipelineRunning = useAppStore((s) => s.setActivePipelineRunning);
+
   const [rawLog, setRawLog] = useState("");
   const [serviceName, setServiceName] = useState("");
-  const [presets, setPresets] = useState([]);
+  const [demoMode, setDemoMode] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
-  
-  // Real-time states
-  const [socketRoom, setSocketRoom] = useState("");
+
+  // Real-time SSE pipeline states
   const [timelineSteps, setTimelineSteps] = useState({});
-  const [streamedPatch, setStreamedPatch] = useState("");
+  const [streamedTokens, setStreamedTokens] = useState("");
+  const [sandboxStdout, setSandboxStdout] = useState("");
+  const [sandboxResult, setSandboxResult] = useState(null);
   const [originalCode, setOriginalCode] = useState("");
   const [proposedPatch, setProposedPatch] = useState("");
   const [verificationCmds, setVerificationCmds] = useState([]);
   const [completedIncident, setCompletedIncident] = useState(null);
 
-  const socketRef = useRef(null);
-
-  // Generate random room ID on mount
+  // Fetch presets if not already hydrated
   useEffect(() => {
-    const randomRoom = `room_${Math.random().toString(36).substring(2, 15)}`;
-    setSocketRoom(randomRoom);
-  }, []);
-
-  // Socket Connection and Event Listeners
-  useEffect(() => {
-    const token = localStorage.getItem("resilify_token");
-    if (!token) {
-      router.push("/login");
-      return;
+    if (presets.length === 0) {
+      fetchPresets();
     }
+  }, [presets.length, fetchPresets]);
 
-    // Fetch Presets
-    axios.get(`${process.env.NEXT_PUBLIC_API_URL}/metrics/presets`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(({ data }) => setPresets(data.data || []))
-      .catch(() => {});
+  // Apply preset picked from Global Command Palette (Cmd/Ctrl+K)
+  useEffect(() => {
+    if (!pendingPreset) return;
+    setRawLog(pendingPreset.log || "");
+    setServiceName(pendingPreset.serviceName || "");
+    setError("");
+    clearPendingPreset();
+  }, [pendingPreset, clearPendingPreset]);
 
-    if (!socketRoom) return;
+  // Honor navbar query intents (?action=ingest or ?view=sandbox)
+  useEffect(() => {
+    if (router.query?.action === "ingest") {
+      logInputRef.current?.focus();
+    }
+    if (router.query?.view === "sandbox" && sandboxSectionRef.current) {
+      sandboxSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [router.query]);
 
-    // Connect socket
-    const socket = connectSocket();
-    socketRef.current = socket;
+  // Auto-enable Demo Mode suggestion if Ollama is detected offline on load
+  useEffect(() => {
+    if (systemHealth?.status === "degraded" && systemHealth?.ollama?.connected === false) {
+      setDemoMode(true);
+    }
+  }, [systemHealth?.status, systemHealth?.ollama?.connected]);
 
-    socket.on("connect", () => {
-      console.log("[Console] Socket connected, joining room:", socketRoom);
-      socket.emit("join:incident", socketRoom);
-    });
-
-    // Timeline progress events
-    socket.on("agent:timeline", (data) => {
-      setTimelineSteps((prev) => ({
-        ...prev,
-        [data.step]: {
-          status: data.status,
-          message: data.message,
-          ...data,
-        },
-      }));
-    });
-
-    // Real-time patch synthesis streaming
-    socket.on("agent:patch:chunk", (data) => {
-      setStreamedPatch(data.accumulated);
-    });
-
+  // Abort active stream on unmount
+  useEffect(() => {
     return () => {
-      if (socketRef.current) {
-        socketRef.current.off("agent:timeline");
-        socketRef.current.off("agent:patch:chunk");
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
       }
-      disconnectSocket();
+      setActivePipelineRunning(false);
     };
-  }, [socketRoom, router]);
+  }, [setActivePipelineRunning]);
+
+  const resetRunState = () => {
+    setTimelineSteps({});
+    setStreamedTokens("");
+    setSandboxStdout("");
+    setSandboxResult(null);
+    setOriginalCode("");
+    setProposedPatch("");
+    setVerificationCmds([]);
+    setCompletedIncident(null);
+    activeIncidentIdRef.current = null;
+  };
 
   const loadPreset = (preset) => {
     setRawLog(preset.log);
     setServiceName(preset.serviceName);
     setError("");
-    resetState();
+    resetRunState();
   };
 
-  const resetState = () => {
-    setTimelineSteps({});
-    setStreamedPatch("");
-    setOriginalCode("");
-    setProposedPatch("");
-    setVerificationCmds([]);
-    setCompletedIncident(null);
+  const handleCancel = async () => {
+    const runningId = activeIncidentIdRef.current;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    if (runningId) {
+      try {
+        await cancelIncidentRun(runningId);
+      } catch {
+        // Stream disconnect already triggers backend abort
+      }
+    }
+    setAnalyzing(false);
+    setActivePipelineRunning(false);
   };
 
   const handleAnalyze = async (e) => {
     e.preventDefault();
-    if (!rawLog.trim()) return setError("Please enter a log or stack trace.");
+    if (!rawLog.trim()) {
+      setError("Please paste a crash log or select one of the presets.");
+      return;
+    }
+
+    const token = getStoredToken();
+    if (!token) {
+      router.push("/login");
+      return;
+    }
+
     setError("");
     setAnalyzing(true);
-    resetState();
+    setActivePipelineRunning(true);
+    resetRunState();
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
-      const token = localStorage.getItem("resilify_token");
-      
-      const { data } = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL}/incidents/analyze`,
-        { rawLog, serviceName: serviceName || "unknown-service" },
-        { 
-          headers: { 
-            Authorization: `Bearer ${token}`,
-            "x-socket-room": socketRoom,
-          } 
-        }
+      await streamAnalyzeIncident(
+        {
+          rawLog,
+          serviceName: serviceName.trim() || "unknown-service",
+          model: selectedModel || undefined,
+          demoMode,
+          runSandbox: true,
+        },
+        {
+          onIncidentId: (id) => {
+            activeIncidentIdRef.current = id;
+          },
+          onStageStart: (data) => {
+            setTimelineSteps((prev) => ({
+              ...prev,
+              [data.stage]: {
+                status: "active",
+                message: data.message,
+                ...data,
+              },
+            }));
+          },
+          onToken: (data) => {
+            if (data?.delta) {
+              setStreamedTokens((prev) => prev + data.delta);
+            }
+          },
+          onStageComplete: (data) => {
+            setTimelineSteps((prev) => ({
+              ...prev,
+              [data.stage]: {
+                ...(prev[data.stage] || {}),
+                status: "done",
+                latencyMs: data.latencyMs,
+                modelUsed: data.modelUsed,
+                usedFallback: data.usedFallback,
+                ...(data.data || {}),
+              },
+            }));
+          },
+          onSandboxStdout: (data) => {
+            if (data?.chunk) {
+              setSandboxStdout((prev) => prev + data.chunk);
+            }
+          },
+          onSandboxResult: (data) => {
+            if (data?.result) {
+              setSandboxResult(data.result);
+            }
+          },
+          onPipelineComplete: (data) => {
+            const incident = data?.incident;
+            if (incident) {
+              setCompletedIncident(incident);
+              setOriginalCode(incident.originalCode || "");
+              setProposedPatch(incident.proposedPatch || "");
+              setVerificationCmds(incident.verificationCommands || ["sandbox:verify"]);
+              if (incident.verificationResult) {
+                setSandboxResult(incident.verificationResult);
+              }
+            }
+          },
+          onPipelineError: (data) => {
+            if (data?.stage) {
+              setTimelineSteps((prev) => ({
+                ...prev,
+                [data.stage]: {
+                  ...(prev[data.stage] || {}),
+                  status: "error",
+                  message: data.message,
+                },
+              }));
+            }
+            if (!data?.aborted) {
+              setError(data?.message || "Pipeline execution failed.");
+            }
+          },
+        },
+        controller.signal
       );
-
-      const incident = data.data;
-      setCompletedIncident(incident);
-      setOriginalCode(incident.originalCode);
-      setProposedPatch(incident.proposedPatch);
-      // Fallback verification commands if none generated
-      setVerificationCmds(incident.verificationCommands || ["npm test"]);
     } catch (err) {
-      setError(err.response?.data?.message || "Analysis failed. Ensure backend & local LLM are online.");
+      if (err?.name !== "AbortError" && err?.code !== "REQUEST_ABORTED") {
+        setError(err?.message || "Analysis failed. Verify the backend is online or enable Demo Mode.");
+      }
     } finally {
+      abortControllerRef.current = null;
       setAnalyzing(false);
+      setActivePipelineRunning(false);
     }
   };
 
@@ -149,152 +245,258 @@ export default function ConsolePage() {
     <>
       <Head>
         <title>AI Diagnostic Console — Resilify AI</title>
-        <meta name="description" content="Resilify AI log console — stream AI SRE patches in real time." />
+        <meta
+          name="description"
+          content="Resilify AI log console — stream 4-stage SRE diagnostics and sandbox verification over SSE."
+        />
       </Head>
-      <div className="min-h-screen bg-[#0a0f1e] text-slate-200">
-        {/* Nav */}
-        <nav className="border-b border-slate-800/60 px-6 py-3.5 flex items-center justify-between sticky top-0 bg-[#0a0f1e]/95 backdrop-blur z-45">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-xs">R</div>
-              <span className="font-bold text-slate-100">Resilify AI</span>
-            </Link>
-            <div className="hidden md:flex items-center gap-1">
-              <Link href="/dashboard" className="text-xs px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition-colors">Dashboard</Link>
-              <Link href="/console" className="text-xs px-3 py-1.5 rounded-md bg-blue-900/40 text-blue-300 font-medium">Console</Link>
-              <Link href="/incidents" className="text-xs px-3 py-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition-colors">Incidents</Link>
-            </div>
-          </div>
-        </nav>
 
-        <main className="px-6 py-8 max-w-7xl mx-auto">
-          <div className="mb-6">
-            <h1 className="text-2xl font-bold text-slate-100">AI Diagnostic Console</h1>
-            <p className="text-sm text-slate-400 mt-1">Ingest a microservice stack trace. The multi-agent SRE pipeline runs local diagnostic workflows in real time.</p>
+      <main className="flex-1 px-4 sm:px-6 py-8 max-w-7xl w-full mx-auto">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-ink-primary">
+              AI Diagnostic Console
+            </h1>
+            <p className="text-sm text-ink-secondary mt-1">
+              Ingest a microservice stack trace to stream 4-stage diagnostics and isolated sandbox verification over SSE.
+            </p>
           </div>
 
-          <div className="grid lg:grid-cols-3 gap-6">
-            {/* Left: Input Console & Code Viewers */}
-            <div className="lg:col-span-2 space-y-6">
-              
-              {/* Form Input */}
-              <div className="glass-card p-5">
-                <form onSubmit={handleAnalyze} id="analyze-form">
-                  <div className="mb-4">
-                    <label htmlFor="service-name" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Microservice Name</label>
-                    <input
-                      id="service-name"
-                      type="text"
-                      value={serviceName}
-                      onChange={(e) => setServiceName(e.target.value)}
-                      className="input-dark text-sm"
-                      placeholder="e.g. auth-service, payment-gateway"
-                    />
+          <label className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full border border-subtle bg-surface text-xs text-ink-secondary cursor-pointer select-none self-start sm:self-auto">
+            <input
+              type="checkbox"
+              checked={demoMode}
+              onChange={(e) => setDemoMode(e.target.checked)}
+              className="accent-[var(--accent-primary)] rounded"
+            />
+            <Sparkles className="w-3.5 h-3.5 text-accent-primary" />
+            <span className="font-medium text-ink-primary">Demo Mode</span>
+            <span className="hidden sm:inline text-[11px] text-ink-secondary">(Offline-safe SSE)</span>
+          </label>
+        </div>
+
+        <div className="grid lg:grid-cols-3 gap-6">
+          {/* Left: Log Input, Streaming Output, Diff & Sandbox */}
+          <div className="lg:col-span-2 space-y-6 min-w-0">
+            <div className="glass-card p-5">
+              <form onSubmit={handleAnalyze} id="analyze-form" className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="service-name"
+                    className="block text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-1.5"
+                  >
+                    Microservice Name
+                  </label>
+                  <input
+                    id="service-name"
+                    type="text"
+                    value={serviceName}
+                    onChange={(e) => setServiceName(e.target.value)}
+                    className="input-field text-sm"
+                    placeholder="e.g. payment-service, order-service, inventory-service"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="log-input"
+                    className="block text-[11px] font-semibold text-ink-secondary uppercase tracking-wider mb-1.5"
+                  >
+                    Stack Trace / Crash Log
+                  </label>
+                  <textarea
+                    ref={logInputRef}
+                    id="log-input"
+                    value={rawLog}
+                    onChange={(e) => setRawLog(e.target.value)}
+                    rows={9}
+                    className="input-field terminal resize-y text-xs"
+                    placeholder="Paste your raw application crash logs or select a preset on the right..."
+                  />
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl bg-status-error/15 border border-status-error/30 text-status-error text-sm"
+                  >
+                    {error}
                   </div>
-                  <div className="mb-4">
-                    <label htmlFor="log-input" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Stack Trace / Logs</label>
-                    <textarea
-                      id="log-input"
-                      value={rawLog}
-                      onChange={(e) => setRawLog(e.target.value)}
-                      rows={10}
-                      className="input-dark terminal resize-none text-xs"
-                      placeholder="Paste your raw application crash logs or stack trace here..."
-                    />
-                  </div>
-                  {error && <p className="text-red-400 text-sm mb-4">{error}</p>}
+                )}
+
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     id="run-analysis-btn"
                     type="submit"
                     disabled={analyzing}
-                    className="btn-primary w-full py-3 disabled:opacity-60 flex items-center justify-center gap-2"
+                    className="btn-primary flex-1 py-2.5 text-sm disabled:opacity-60 inline-flex items-center justify-center gap-2"
                   >
                     {analyzing ? (
                       <>
-                        <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        Running SRE Agents...
+                        <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                        Streaming SRE Pipeline...
                       </>
-                    ) : "⚡ Ingest & Diagnose Log"}
+                    ) : (
+                      <>
+                        <Play className="w-4 h-4" />
+                        Ingest &amp; Diagnose Log
+                      </>
+                    )}
                   </button>
-                </form>
+
+                  {analyzing && (
+                    <button
+                      type="button"
+                      onClick={handleCancel}
+                      className="btn-danger inline-flex items-center gap-1.5 text-xs py-2.5 px-4 rounded-full"
+                    >
+                      <Square className="w-3.5 h-3.5" />
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            {/* Live Incremental Token Stream */}
+            {analyzing && streamedTokens && !proposedPatch && (
+              <div className="glass-card p-5">
+                <div className="flex items-center gap-2 mb-3">
+                  <Terminal className="w-4 h-4 text-accent-secondary" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-accent-secondary">
+                    Synthesizing Patch (Live SSE Deltas)
+                  </h3>
+                </div>
+                <pre className="terminal text-xs text-accent-primary surface-code p-4 rounded-xl overflow-x-auto whitespace-pre-wrap max-h-72">
+                  {streamedTokens}
+                </pre>
+              </div>
+            )}
+
+            {/* Side-by-Side Diff Viewer */}
+            {proposedPatch && (
+              <CodeDiffViewer
+                original={originalCode}
+                proposed={proposedPatch}
+                filename={completedIncident?.parsedData?.filePath || "patch.js"}
+              />
+            )}
+
+            {/* Isolated Sandbox Verification Output */}
+            <section ref={sandboxSectionRef} id="sandbox-panel" className="glass-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <FlaskConical className="w-4 h-4 text-accent-primary" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                    Isolated Sandbox Verification
+                  </h3>
+                </div>
+                {completedIncident?._id && (
+                  <Link
+                    href={`/incidents/${completedIncident._id}`}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-accent-secondary hover:underline"
+                  >
+                    Open Full Report
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
               </div>
 
-              {/* Streaming Content (Active completion output) */}
-              {analyzing && streamedPatch && !proposedPatch && (
-                <div className="glass-card p-5 animate-pulse-slow">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-400 mb-3">🛠️ Synthesizing Patch (Streaming Tokens)</h3>
-                  <pre className="terminal text-xs text-green-300 bg-slate-950 p-4 rounded-lg overflow-x-auto whitespace-pre-wrap max-h-80 select-all">
-                    {streamedPatch}
-                  </pre>
+              {verificationCmds.length > 0 && (
+                <div className="flex flex-wrap gap-2 mb-3">
+                  {verificationCmds.map((cmd, idx) => (
+                    <code
+                      key={`${cmd}-${idx}`}
+                      className="terminal text-[11px] bg-elevated px-2.5 py-1 rounded-md text-accent-secondary border border-subtle"
+                    >
+                      {cmd}
+                    </code>
+                  ))}
                 </div>
               )}
 
-              {/* Final Side-by-Side Diff View */}
-              {proposedPatch && (
-                <div className="space-y-4">
-                  <CodeDiffViewer 
-                    original={originalCode} 
-                    proposed={proposedPatch} 
-                    filename={completedIncident?.parsedData?.filePath || "patch.diff"} 
-                  />
-
-                  {/* Verification Command Area */}
-                  {verificationCmds.length > 0 && (
-                    <div className="glass-card bg-slate-900/50 p-4 border border-slate-800 rounded-lg">
-                      <div className="flex items-center justify-between mb-2">
-                        <h4 className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Terminal Verification Command</h4>
-                        {completedIncident && (
-                          <Link href={`/incidents/${completedIncident._id}`} className="text-xs text-blue-400 hover:text-blue-300 font-medium">
-                            View Incident Details →
-                          </Link>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {verificationCmds.map((cmd, i) => (
-                          <code key={i} className="terminal text-[10px] bg-slate-950 px-3 py-1.5 rounded text-cyan-400 border border-slate-800">
-                            {cmd}
-                          </code>
-                        ))}
-                      </div>
+              {sandboxResult || sandboxStdout ? (
+                <div className="surface-code rounded-xl p-3.5 font-mono text-xs overflow-x-auto space-y-2">
+                  {sandboxResult && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] pb-2 border-b border-subtle">
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-semibold ${
+                          sandboxResult.success
+                            ? "bg-accent-primary/15 text-accent-primary"
+                            : "bg-status-error/15 text-status-error"
+                        }`}
+                      >
+                        {sandboxResult.success ? "PASSED" : "FAILED"} (exit {sandboxResult.exitCode})
+                      </span>
+                      <span className="text-ink-secondary">{sandboxResult.command}</span>
+                      <span className="text-ink-secondary">· {sandboxResult.duration}</span>
                     </div>
                   )}
+                  <pre className="whitespace-pre-wrap text-ink-primary">
+                    {sandboxStdout || sandboxResult?.stdout || sandboxResult?.stderr}
+                  </pre>
                 </div>
+              ) : (
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  Run a diagnostic pipeline above (or enable Demo Mode) to stream real V8 syntax checks and Node assertions in an ephemeral sandbox.
+                </p>
               )}
-            </div>
+            </section>
+          </div>
 
-            {/* Right Side: Presets & Live Timeline Drawer */}
-            <div className="space-y-6">
-              
-              {/* Presets List */}
-              <div className="glass-card p-5">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-4 pb-2 border-b border-slate-800">Preset Failure Logs</h3>
-                <div className="space-y-2">
-                  {presets.length === 0 ? (
-                    <p className="text-xs text-slate-500 italic">No demo failure presets loaded.</p>
-                  ) : (
-                    presets.map((preset) => (
-                      <button
-                        key={preset.id}
-                        id={`preset-${preset.id}`}
-                        onClick={() => loadPreset(preset)}
-                        className="w-full text-left bg-slate-900/40 hover:bg-blue-950/20 border border-slate-800/80 hover:border-blue-500/30 rounded-lg p-3 transition-all duration-200 group"
-                      >
-                        <p className="text-xs font-semibold text-slate-300 group-hover:text-blue-400 transition-colors">{preset.label}</p>
-                        <p className="text-[10px] text-slate-500 mt-1">{preset.serviceName}</p>
-                      </button>
-                    ))
-                  )}
-                </div>
+          {/* Right: Curated Presets & Live Agent Timeline */}
+          <div className="space-y-6">
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between mb-4 pb-2.5 border-b border-subtle">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                  Preset Failure Logs
+                </h3>
+                <span className="text-[10px] font-mono text-ink-secondary">⌘K</span>
               </div>
 
-              {/* Real-time Timeline Progress Drawer */}
-              {(analyzing || Object.keys(timelineSteps).length > 0) && (
-                <AgentTimeline steps={timelineSteps} />
-              )}
+              <div className="space-y-2.5">
+                {presets.length === 0 ? (
+                  <p className="text-xs text-ink-secondary italic">
+                    No demo failure presets loaded yet.
+                  </p>
+                ) : (
+                  presets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      id={`preset-${preset.id}`}
+                      type="button"
+                      onClick={() => loadPreset(preset)}
+                      className="w-full text-left bg-elevated/60 hover:bg-elevated border border-subtle hover:border-subtle-hover rounded-xl p-3.5 transition-all duration-200 group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-ink-primary group-hover:text-accent-primary transition-colors">
+                          {preset.label}
+                        </p>
+                        {preset.severity && (
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                              preset.severity === "CRITICAL" ? "badge-critical" : "badge-high"
+                            }`}
+                          >
+                            {preset.severity}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-mono text-ink-secondary mt-1">
+                        {preset.serviceName}
+                      </p>
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
+
+            {(analyzing || Object.keys(timelineSteps).length > 0) && (
+              <AgentTimeline steps={timelineSteps} activeModel={selectedModel} />
+            )}
           </div>
-        </main>
-      </div>
+        </div>
+      </main>
     </>
   );
 }

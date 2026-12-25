@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="fav-ribbon-a" x1="8" y1="24" x2="52" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64C5B1" />
+      <stop offset="52%" stop-color="#8FA8E8" />
+      <stop offset="100%" stop-color="#D9F0EB" />
+    </linearGradient>
+    <linearGradient id="fav-ribbon-b" x1="56" y1="40" x2="12" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64C5B1" />
+      <stop offset="52%" stop-color="#8FA8E8" />
+      <stop offset="100%" stop-color="#D9F0EB" />
+    </linearGradient>
+    <linearGradient id="fav-fold" x1="10" y1="14" x2="42" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2C3E5A" />
+      <stop offset="100%" stop-color="#1B283D" />
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="16" fill="#0B0F17" />
+
+  <g>
+    <!-- Upper-left to right-center orbital ribbon + slate-indigo depth fold -->
+    <path
+      d="M7.2 31.8 C7.8 20.5 16.5 11.2 28.4 9.2 C38.8 7.5 48.2 13.4 51.6 22.4 C46.4 15.2 36.8 11.8 27.6 13.8 C17.8 15.9 11.8 24.4 11.8 34.4 C11.8 41.2 14.8 47.4 19.6 51.4 C11.6 47.6 6.8 39.8 7.2 31.8 Z"
+      fill="url(#fav-fold)"
+    />
+    <path
+      d="M7.2 31.8 A25 25 0 0 1 48.6 13.2 C54.8 19.2 54.6 30.8 46.8 36.4 C42.4 39.6 37.8 40.4 34.8 43.2 C33.2 44.7 32.5 46.6 32 49 C32.3 43.2 33.4 38.4 36.8 35.6 C40.4 32.6 45.2 31.6 46.2 26.2 C47.3 20.4 42.6 13.6 33.2 12.6 C21.8 11.4 11.4 19.8 7.2 31.8 Z"
+      fill="url(#fav-ribbon-a)"
+    />
+  </g>
+
+  <g transform="rotate(180 32 32)">
+    <!-- Lower-right to left-center symmetrical orbital ribbon -->
+    <path
+      d="M7.2 31.8 C7.8 20.5 16.5 11.2 28.4 9.2 C38.8 7.5 48.2 13.4 51.6 22.4 C46.4 15.2 36.8 11.8 27.6 13.8 C17.8 15.9 11.8 24.4 11.8 34.4 C11.8 41.2 14.8 47.4 19.6 51.4 C11.6 47.6 6.8 39.8 7.2 31.8 Z"
+      fill="url(#fav-fold)"
+    />
+    <path
+      d="M7.2 31.8 A25 25 0 0 1 48.6 13.2 C54.8 19.2 54.6 30.8 46.8 36.4 C42.4 39.6 37.8 40.4 34.8 43.2 C33.2 44.7 32.5 46.6 32 49 C32.3 43.2 33.4 38.4 36.8 35.6 C40.4 32.6 45.2 31.6 46.2 26.2 C47.3 20.4 42.6 13.6 33.2 12.6 C21.8 11.4 11.4 19.8 7.2 31.8 Z"
+      fill="url(#fav-ribbon-b)"
+    />
+  </g>
+
+  <!-- Central four-point spark halo & core -->
+  <path
+    d="M32 16.8 Q33.6 30.4 44.2 32 Q33.6 33.6 32 47.2 Q30.4 33.6 19.8 32 Q30.4 30.4 32 16.8 Z"
+    fill="#E2F4F0"
+    fill-opacity="0.92"
+  />
+  <path
+    d="M32 22.4 Q33.1 30.9 39.6 32 Q33.1 33.1 32 41.6 Q30.9 33.1 24.4 32 Q30.9 30.9 32 22.4 Z"
+    fill="#182436"
+  />
+</svg>
