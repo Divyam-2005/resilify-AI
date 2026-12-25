@@ -1,15 +1,18 @@
 /**
- * Resilify AI — DeepMind-Inspired Sticky Navigation Bar (Navbar.jsx)
+ * Resilify AI — Whisper-Quiet DeepMind / Linear-Grade Navigation Bar (Navbar.jsx)
  *
- * - Transparent at scrollY === 0, transitioning smoothly to frosted glass on scroll.
- * - Left: Adaptive ResilifyLogo + live Ollama/MongoDB health indicator with tooltip.
- * - Center/Left: Overview, Console, Incidents, Sandbox, Telemetry with active indicators.
- * - Right: Sun/Moon theme toggle, Cmd/Ctrl+K search pill, Ingest Log glass pill, Launch Console CTA.
+ * - Fixed & completely transparent over the full-viewport hero (`/`), transitioning
+ *   smoothly on scroll to frosted glass (`backdrop-filter: blur(18px)`).
+ * - Borderless 14px navigation links (`opacity-70 hover:opacity-100`) with a subtle
+ *   bottom hairline on the active route.
+ * - Tiny, quiet live health dot tucked cleanly beside the brand (no boxed badge).
+ * - Minimal borderless icon buttons for Cmd/Ctrl+K and Theme Toggle, one frosted-glass
+ *   pill (`Ingest Log`), and one crisp monochrome contrast pill (`Launch Console`).
  */
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { Sun, Moon, Search, Menu, X, Terminal, Cpu, Database } from "lucide-react";
+import { Sun, Moon, Search, Menu, X, Cpu, Database } from "lucide-react";
 import ResilifyLogo from "./ResilifyLogo";
 import { useAppStore } from "../store/useAppStore";
 
@@ -37,7 +40,7 @@ export const NAV_ITEMS = [
   },
 ];
 
-function SystemStatusBadge() {
+function QuietHealthDot() {
   const systemHealth = useAppStore((s) => s.systemHealth);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -46,22 +49,22 @@ function SystemStatusBadge() {
   const mongo = systemHealth?.mongodb || {};
   const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
 
-  let dotColor = "bg-ink-secondary";
+  let dotClass = "bg-ink-secondary/50";
   let statusLabel = "Checking";
   if (systemHealth?.status === "ok") {
-    dotColor = "bg-accent-primary";
+    dotClass = "bg-accent-primary";
     statusLabel = "Operational";
   } else if (systemHealth?.status === "degraded") {
-    dotColor = "bg-status-warn";
+    dotClass = "bg-status-warn";
     statusLabel = "Degraded";
   } else if (systemHealth?.status === "offline") {
-    dotColor = "bg-status-error";
+    dotClass = "bg-status-error/85";
     statusLabel = "Offline";
   }
 
   return (
     <div
-      className="relative"
+      className="relative flex items-center"
       onMouseEnter={() => setTooltipOpen(true)}
       onMouseLeave={() => setTooltipOpen(false)}
     >
@@ -69,38 +72,34 @@ function SystemStatusBadge() {
         type="button"
         onClick={() => setTooltipOpen((v) => !v)}
         onBlur={() => setTooltipOpen(false)}
-        aria-label={`System status: ${statusLabel}`}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-subtle bg-surface/60 hover:border-subtle-hover text-ink-secondary hover:text-ink-primary transition-colors"
+        aria-label={`Runtime health: ${statusLabel}`}
+        title={`Runtime: ${statusLabel}`}
+        className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:bg-ink-primary/[0.06] transition-colors"
       >
-        <span className="relative flex h-2 w-2">
+        <span className="relative flex h-1.5 w-1.5">
           {systemHealth?.status === "ok" && (
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-primary opacity-60" />
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-primary opacity-55" />
           )}
-          <span className={`relative inline-flex rounded-full h-2 w-2 ${dotColor}`} />
-        </span>
-        <span className="hidden xl:inline">
-          {ollama.connected
-            ? `${modelCount || 1} model${modelCount === 1 ? "" : "s"}`
-            : statusLabel}
+          <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${dotClass}`} />
         </span>
       </button>
 
       {tooltipOpen && (
         <div
           role="tooltip"
-          className="absolute left-0 top-full mt-2 w-64 rounded-xl border border-subtle bg-surface p-3.5 shadow-glass z-50 animate-fade-in"
+          className="absolute left-0 top-full mt-2.5 w-64 rounded-xl border border-subtle bg-surface/95 backdrop-blur-xl p-3.5 shadow-glass z-50 animate-fade-in"
         >
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-subtle">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-              Runtime Health
+          <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-subtle">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-ink-secondary">
+              Local Runtime
             </span>
             <span
-              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+              className={`text-[11px] font-medium ${
                 systemHealth?.status === "ok"
-                  ? "bg-accent-primary/15 text-accent-primary"
+                  ? "text-accent-primary"
                   : systemHealth?.status === "degraded"
-                  ? "bg-status-warn/15 text-status-warn"
-                  : "bg-status-error/15 text-status-error"
+                  ? "text-status-warn"
+                  : "text-status-error"
               }`}
             >
               {statusLabel}
@@ -113,8 +112,10 @@ function SystemStatusBadge() {
                 <Cpu className="w-3.5 h-3.5 text-accent-secondary" />
                 Ollama
               </span>
-              <span className={ollama.connected ? "text-accent-primary font-medium" : "text-status-warn"}>
-                {ollama.connected ? `${modelCount} discovered` : "Offline (Demo ready)"}
+              <span className={ollama.connected ? "text-ink-primary font-medium" : "text-ink-secondary"}>
+                {ollama.connected
+                  ? `${modelCount} model${modelCount === 1 ? "" : "s"}`
+                  : "Offline · Demo ready"}
               </span>
             </div>
 
@@ -123,7 +124,7 @@ function SystemStatusBadge() {
                 <Database className="w-3.5 h-3.5 text-accent-primary" />
                 MongoDB
               </span>
-              <span className={mongo.connected ? "text-accent-primary font-medium" : "text-status-warn"}>
+              <span className={mongo.connected ? "text-ink-primary font-medium" : "text-ink-secondary"}>
                 {mongo.connected
                   ? mongo.latencyMs != null
                     ? `Connected · ${mongo.latencyMs}ms`
@@ -157,7 +158,7 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
 
   useEffect(() => {
     const onScroll = () => {
-      setScrolled(window.scrollY > 12);
+      setScrolled(window.scrollY > 14);
     };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -169,26 +170,27 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
 
   return (
     <header
-      className={`sticky top-0 z-50 w-full transition-all duration-300 ${
-        useTransparent
-          ? "bg-transparent border-b border-transparent"
-          : "glass-nav"
+      className={`${
+        isHeroRoute ? "fixed top-0 left-0 right-0" : "sticky top-0"
+      } z-50 w-full transition-all duration-300 ${
+        useTransparent ? "bg-transparent border-b border-transparent" : "glass-nav"
       }`}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-        {/* Left Zone: Logo + Live Status + Desktop Links */}
-        <div className="flex items-center gap-3 lg:gap-6 min-w-0">
-          <Link
-            href="/"
-            className="flex items-center rounded-lg focus-visible:outline-none"
-            aria-label="Resilify AI home"
-          >
-            <ResilifyLogo size={30} showWordmark isActive={activePipelineRunning} />
-          </Link>
+      <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+        {/* Left Zone: Brand + Quiet Health Dot + Borderless Links */}
+        <div className="flex items-center gap-7 lg:gap-10 min-w-0">
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <Link
+              href="/"
+              className="flex items-center rounded-md focus-visible:outline-none"
+              aria-label="Resilify AI home"
+            >
+              <ResilifyLogo size={26} showWordmark isActive={activePipelineRunning} />
+            </Link>
+            <QuietHealthDot />
+          </div>
 
-          <SystemStatusBadge />
-
-          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1 ml-1">
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-6">
             {NAV_ITEMS.map((item) => {
               const active = item.match(router);
               return (
@@ -196,17 +198,17 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
                   key={item.label}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`relative px-3 py-1.5 rounded-full text-[13px] font-medium transition-colors duration-200 ${
+                  className={`relative py-1 text-[14px] tracking-[-0.01em] transition-opacity duration-200 ${
                     active
-                      ? "text-ink-primary bg-elevated/90"
-                      : "text-ink-secondary hover:text-ink-primary hover:bg-surface/70"
+                      ? "text-ink-primary opacity-100 font-medium"
+                      : "text-ink-primary opacity-70 hover:opacity-100 font-normal"
                   }`}
                 >
                   {item.label}
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-1/2 -translate-x-1/2 -bottom-[1px] h-[2px] w-4 rounded-full bg-accent-primary"
+                      className="absolute left-0 right-0 -bottom-0.5 h-[1.5px] rounded-full bg-ink-primary/75"
                     />
                   )}
                 </Link>
@@ -215,46 +217,42 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
           </nav>
         </div>
 
-        {/* Right Zone: Theme Toggle + CmdK + Action Pills + Mobile Menu Trigger */}
-        <div className="flex items-center gap-2 flex-shrink-0">
+        {/* Right Zone: Borderless Icons + Frosted Glass Pill + Monochrome Contrast Pill */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
           <button
             type="button"
             onClick={openCommandPalette}
             aria-label="Open command palette"
-            className="inline-flex items-center gap-2 h-9 px-2.5 sm:px-3 rounded-full border border-subtle bg-surface/65 hover:border-subtle-hover text-ink-secondary hover:text-ink-primary text-xs transition-colors"
+            title="Search & Commands (⌘K)"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
-            <Search className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Search</span>
-            <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-elevated border border-subtle font-mono text-[10px] text-ink-secondary">
-              ⌘K
-            </kbd>
+            <Search className="w-[17px] h-[17px]" strokeWidth={1.75} />
           </button>
 
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            title={theme === "dark" ? "Switch to Morning Mist (Light)" : "Switch to Midnight Slate (Dark)"}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-subtle bg-surface/65 hover:border-subtle-hover text-ink-secondary hover:text-ink-primary transition-colors"
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
             {theme === "dark" ? (
-              <Sun className="w-4 h-4 text-status-warn" />
+              <Sun className="w-[17px] h-[17px]" strokeWidth={1.75} />
             ) : (
-              <Moon className="w-4 h-4 text-accent-secondary" />
+              <Moon className="w-[17px] h-[17px]" strokeWidth={1.75} />
             )}
           </button>
 
           <Link
             href="/console?action=ingest"
-            className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-medium border border-subtle bg-surface/70 hover:border-subtle-hover text-ink-primary transition-colors"
+            className="hidden lg:inline-flex items-center justify-center h-9 px-4 text-[13px] btn-glass whitespace-nowrap ml-1"
           >
-            <Terminal className="w-3.5 h-3.5 text-accent-secondary" />
             Ingest Log
           </Link>
 
           <Link
             href="/console"
-            className="hidden sm:inline-flex items-center justify-center h-9 px-4 rounded-full text-xs font-semibold btn-primary whitespace-nowrap"
+            className="hidden sm:inline-flex items-center justify-center h-9 px-4 text-[13px] btn-contrast whitespace-nowrap"
           >
             Launch Console
           </Link>
@@ -266,9 +264,9 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
             aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileOpen}
             aria-controls="resilify-mobile-drawer"
-            className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full border border-subtle bg-surface/75 hover:border-subtle-hover text-ink-primary transition-colors"
+            className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/80 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
-            {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
       </div>

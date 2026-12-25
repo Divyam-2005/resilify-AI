@@ -1,7 +1,7 @@
 ﻿/**
  * Resilify AI — Next.js Custom App (v2)
- * Wraps pages with the shared Layout (Navbar, MobileDrawer, CommandPalette)
- * and keeps `<meta name="theme-color">` synced with the active Dark/Light theme.
+ * Wraps pages with the shared Layout and syncs `<meta name="theme-color">`
+ * to `#07090F` (Dark) or `#EEF2F6` (Light).
  */
 import "../styles/globals.css";
 import Head from "next/head";
@@ -10,7 +10,7 @@ import { useAppStore } from "../store/useAppStore";
 
 export default function App({ Component, pageProps }) {
   const theme = useAppStore((s) => s.theme);
-  const themeColor = theme === "light" ? "#F3F6F9" : "#0B0F17";
+  const themeColor = theme === "light" ? "#EEF2F6" : "#07090F";
 
   return (
     <>

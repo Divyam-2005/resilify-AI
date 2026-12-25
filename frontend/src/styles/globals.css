@@ -3,44 +3,57 @@
 @tailwind utilities;
 
 /* ================================================================
-   RESILIFY AI v2 — Dual Eye-Relaxing Design System
-   Aesthetic: "Calm, Unhurried, Back in Control"
-   Dark (Default): Midnight Slate (#0B0F17) + Eucalyptus & Periwinkle
-   Light:          Morning Mist   (#F3F6F9) + WCAG-AA Eucalyptus & Indigo
+   RESILIFY AI v2 — Atmospheric Dual-Contrast Design System
+   Dark (Default): Deep Obsidian-Slate (#07090F) + Mist-Indigo & Eucalyptus-Cyan
+   Light:          Cool Mist           (#EEF2F6) + Mineral-Indigo & Deep Eucalyptus
    ================================================================ */
 
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: #0B0F17;
-  --bg-surface: #121824;
-  --bg-elevated: #182030;
+  --bg-canvas: #07090F;
+  --bg-surface: #0E131D;
+  --bg-elevated: #141B29;
   --border-subtle: rgba(226, 232, 240, 0.08);
   --border-hover: rgba(226, 232, 240, 0.16);
-  --text-primary: #E6EDF3;
+  --text-primary: #EDF2F7;
   --text-secondary: #94A3B8;
-  --accent-primary: #64C5B1;
-  --accent-secondary: #8FA8E8;
+  --accent-primary: #5EC4B6;
+  --accent-secondary: #7B96E8;
   --status-warn: #E2B77E;
   --status-error: #E08686;
-  --glass-bg: rgba(18, 24, 36, 0.78);
+  --glass-bg: rgba(7, 9, 15, 0.72);
+
+  /* Monochrome high-contrast CTA & frosted glass pill tokens */
+  --contrast-bg: #F1F5F9;
+  --contrast-text: #090D14;
+  --contrast-hover-bg: #FFFFFF;
+  --pill-glass-bg: rgba(237, 242, 247, 0.06);
+  --pill-glass-hover: rgba(237, 242, 247, 0.11);
+  --pill-glass-border: rgba(226, 232, 240, 0.13);
+
+  /* Spotlight card border & surface illumination */
+  --spotlight-surface: rgba(123, 150, 232, 0.11);
+  --spotlight-surface-secondary: rgba(94, 196, 182, 0.07);
+  --spotlight-border: rgba(123, 150, 232, 0.42);
+  --spotlight-border-secondary: rgba(94, 196, 182, 0.34);
 
   /* RGB channels for Tailwind alpha opacity utilities */
-  --bg-canvas-rgb: 11 15 23;
-  --bg-surface-rgb: 18 24 36;
-  --bg-elevated-rgb: 24 32 48;
-  --text-primary-rgb: 230 237 243;
+  --bg-canvas-rgb: 7 9 15;
+  --bg-surface-rgb: 14 19 29;
+  --bg-elevated-rgb: 20 27 41;
+  --text-primary-rgb: 237 242 247;
   --text-secondary-rgb: 148 163 184;
-  --accent-primary-rgb: 100 197 177;
-  --accent-secondary-rgb: 143 168 232;
+  --accent-primary-rgb: 94 196 182;
+  --accent-secondary-rgb: 123 150 232;
   --status-warn-rgb: 226 183 126;
   --status-error-rgb: 224 134 134;
 
-  --shadow-color: rgba(2, 6, 14, 0.55);
-  --code-bg: #0D121C;
-  --diff-add-bg: rgba(100, 197, 177, 0.13);
-  --diff-add-border: #64C5B1;
+  --shadow-color: rgba(2, 5, 12, 0.62);
+  --code-bg: #0A0E17;
+  --diff-add-bg: rgba(94, 196, 182, 0.13);
+  --diff-add-border: #5EC4B6;
   --diff-del-bg: rgba(224, 134, 134, 0.13);
   --diff-del-border: #E08686;
 }
@@ -48,40 +61,58 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg-canvas: #F3F6F9;
-  --bg-surface: #FAFBFD;
-  --bg-elevated: #E8EEF4;
-  --border-subtle: rgba(24, 35, 52, 0.09);
-  --border-hover: rgba(24, 35, 52, 0.18);
-  --text-primary: #182334;
-  --text-secondary: #526075;
-  --accent-primary: #2A8F7D;
-  --accent-secondary: #4E6BC4;
+  --bg-canvas: #EEF2F6;
+  --bg-surface: #F7F9FC;
+  --bg-elevated: #E3E9F1;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-hover: rgba(15, 23, 42, 0.18);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --accent-primary: #1F7D6E;
+  --accent-secondary: #3F5BB5;
   --status-warn: #B7823A;
   --status-error: #C25959;
-  --glass-bg: rgba(250, 251, 253, 0.82);
+  --glass-bg: rgba(238, 242, 246, 0.78);
+
+  /* Monochrome high-contrast CTA & frosted glass pill tokens */
+  --contrast-bg: #0F172A;
+  --contrast-text: #F8FAFC;
+  --contrast-hover-bg: #1E293B;
+  --pill-glass-bg: rgba(15, 23, 42, 0.045);
+  --pill-glass-hover: rgba(15, 23, 42, 0.085);
+  --pill-glass-border: rgba(15, 23, 42, 0.13);
+
+  /* Spotlight card border & surface illumination (deeper mineral hues for Light Mode) */
+  --spotlight-surface: rgba(63, 91, 181, 0.09);
+  --spotlight-surface-secondary: rgba(31, 125, 110, 0.06);
+  --spotlight-border: rgba(63, 91, 181, 0.40);
+  --spotlight-border-secondary: rgba(31, 125, 110, 0.34);
 
   /* RGB channels for Tailwind alpha opacity utilities */
-  --bg-canvas-rgb: 243 246 249;
-  --bg-surface-rgb: 250 251 253;
-  --bg-elevated-rgb: 232 238 244;
-  --text-primary-rgb: 24 35 52;
-  --text-secondary-rgb: 82 96 117;
-  --accent-primary-rgb: 42 143 125;
-  --accent-secondary-rgb: 78 107 196;
+  --bg-canvas-rgb: 238 242 246;
+  --bg-surface-rgb: 247 249 252;
+  --bg-elevated-rgb: 227 233 241;
+  --text-primary-rgb: 15 23 42;
+  --text-secondary-rgb: 71 85 105;
+  --accent-primary-rgb: 31 125 110;
+  --accent-secondary-rgb: 63 91 181;
   --status-warn-rgb: 183 130 58;
   --status-error-rgb: 194 89 89;
 
-  --shadow-color: rgba(24, 35, 52, 0.10);
-  --code-bg: #EDF2F7;
-  --diff-add-bg: rgba(42, 143, 125, 0.11);
-  --diff-add-border: #2A8F7D;
+  --shadow-color: rgba(15, 23, 42, 0.09);
+  --code-bg: #E8EEF5;
+  --diff-add-bg: rgba(31, 125, 110, 0.11);
+  --diff-add-border: #1F7D6E;
   --diff-del-bg: rgba(194, 89, 89, 0.10);
   --diff-del-border: #C25959;
 }
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 html,
@@ -119,7 +150,7 @@ h1, h2, h3, h4, .font-display {
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-primary);
+  background: var(--accent-secondary);
 }
 
 /* ---- Glass & Surface Primitives ---- */
@@ -162,14 +193,6 @@ h1, h2, h3, h4, .font-display {
   line-height: 1.65;
 }
 
-/* ---- Calm Brand Gradient Text ---- */
-.gradient-text {
-  background: linear-gradient(125deg, var(--accent-primary) 0%, var(--accent-secondary) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
 /* ---- Severity Badge Colors (Dual Theme) ---- */
 .badge-critical {
   background-color: rgb(var(--status-error-rgb) / 0.14);
@@ -210,23 +233,42 @@ h1, h2, h3, h4, .font-display {
   color: var(--text-secondary);
 }
 
-/* ---- Button Variants ---- */
+/* ---- Button Variants (Monochrome Contrast & Translucent Glass) ---- */
+.btn-contrast,
 .btn-primary {
-  background-color: var(--accent-primary);
-  color: #0B0F17;
-  font-weight: 600;
-  padding: 0.55rem 1.1rem;
+  background-color: var(--contrast-bg);
+  color: var(--contrast-text);
+  font-weight: 500;
+  padding: 0.55rem 1.2rem;
   border-radius: 9999px;
-  transition: opacity 180ms ease, transform 180ms ease, box-shadow 200ms ease;
+  transition: background-color 180ms ease, transform 180ms ease, box-shadow 220ms ease, opacity 180ms ease;
 }
-[data-theme="light"] .btn-primary {
-  color: #FAFBFD;
-}
+.btn-contrast:hover:not(:disabled),
 .btn-primary:hover:not(:disabled) {
-  opacity: 0.92;
-  box-shadow: 0 6px 20px -6px rgb(var(--accent-primary-rgb) / 0.45);
+  background-color: var(--contrast-hover-bg);
+  box-shadow: 0 8px 24px -10px var(--shadow-color);
 }
+.btn-contrast:active:not(:disabled),
 .btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-glass {
+  background-color: var(--pill-glass-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--pill-glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-weight: 500;
+  padding: 0.55rem 1.2rem;
+  border-radius: 9999px;
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+.btn-glass:hover:not(:disabled) {
+  background-color: var(--pill-glass-hover);
+  border-color: var(--border-hover);
+}
+.btn-glass:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -257,6 +299,52 @@ h1, h2, h3, h4, .font-display {
 }
 .btn-danger:hover:not(:disabled) {
   background-color: rgb(var(--status-error-rgb) / 0.24);
+}
+
+/* ---- Spotlight Card Cursor-Tracked Illumination ---- */
+.spotlight-card {
+  position: relative;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  transition: border-color 240ms ease, background-color 220ms ease, transform 240ms ease;
+}
+
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    240px circle at var(--spot-x, -200px) var(--spot-y, -200px),
+    var(--spotlight-border),
+    var(--spotlight-border-secondary) 45%,
+    transparent 75%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: var(--spot-opacity, 0);
+  transition: opacity 280ms ease;
+  pointer-events: none;
+}
+
+.spotlight-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    340px circle at var(--spot-x, -200px) var(--spot-y, -200px),
+    var(--spotlight-surface),
+    var(--spotlight-surface-secondary) 42%,
+    transparent 72%
+  );
+  opacity: var(--spot-opacity, 0);
+  transition: opacity 280ms ease;
+  pointer-events: none;
 }
 
 /* ---- Theme-Aware Input Fields ---- */

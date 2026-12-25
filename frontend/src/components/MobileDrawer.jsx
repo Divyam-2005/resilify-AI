@@ -1,10 +1,6 @@
 /**
  * Resilify AI — Responsive Mobile & Tablet Navigation Drawer (< 1024px)
- *
- * Features:
- * - Smooth slide-over transition with frosted backdrop
- * - Escape-key dismissal
- * - Full keyboard Tab / Shift+Tab focus trapping & focus restoration
+ * Aligned with Phase 4 whisper-quiet typography and monochrome contrast CTAs.
  */
 import React, { useEffect, useRef } from "react";
 import Link from "next/link";
@@ -14,7 +10,6 @@ import {
   Sun,
   Moon,
   Search,
-  Terminal,
   Cpu,
   Database,
   LogOut,
@@ -40,14 +35,12 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
   const user = useAppStore((s) => s.user);
   const clearAuth = useAppStore((s) => s.clearAuth);
 
-  // Close drawer automatically on route navigation
   useEffect(() => {
     const handleRouteChange = () => onClose();
     router.events.on("routeChangeStart", handleRouteChange);
     return () => router.events.off("routeChangeStart", handleRouteChange);
   }, [router.events, onClose]);
 
-  // Body scroll lock, Escape handling, and focus trap
   useEffect(() => {
     if (!open) return undefined;
 
@@ -55,7 +48,6 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
     const returnTarget = returnFocusRef?.current;
     document.body.style.overflow = "hidden";
 
-    // Move initial focus inside drawer
     const rafId = window.requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
     });
@@ -122,50 +114,44 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
         open ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
       }`}
     >
-      {/* Frosted Backdrop */}
       <div
         onClick={onClose}
-        className="absolute inset-0 bg-canvas/70 backdrop-blur-sm"
+        className="absolute inset-0 bg-canvas/75 backdrop-blur-sm"
         aria-hidden="true"
       />
 
-      {/* Slide-over Panel */}
       <div
         ref={drawerRef}
         className={`absolute right-0 top-0 bottom-0 w-full max-w-[320px] bg-surface border-l border-subtle shadow-glass flex flex-col transition-transform duration-300 ease-out ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
       >
-        {/* Header */}
         <div className="flex items-center justify-between px-5 h-16 border-b border-subtle">
           <Link href="/" onClick={onClose} className="inline-flex items-center">
-            <ResilifyLogo size={26} showWordmark />
+            <ResilifyLogo size={24} showWordmark />
           </Link>
           <button
             ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Close navigation menu"
-            className="w-8 h-8 rounded-full border border-subtle bg-elevated/70 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-ink-secondary hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Navigation Links */}
-        <div className="flex-1 overflow-y-auto px-4 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
           <button
             type="button"
             onClick={handleOpenSearch}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-subtle bg-elevated/60 text-xs text-ink-secondary hover:text-ink-primary hover:border-subtle-hover transition-colors"
+            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-subtle bg-elevated/55 text-xs text-ink-secondary hover:text-ink-primary hover:border-subtle-hover transition-colors"
           >
             <span className="inline-flex items-center gap-2">
               <Search className="w-3.5 h-3.5" />
-              Jump, switch model, or load preset…
+              Command Palette…
             </span>
-            <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface border border-subtle">
-              ⌘K
-            </kbd>
+            <kbd className="font-mono text-[10px] text-ink-secondary">⌘K</kbd>
           </button>
 
           <nav aria-label="Mobile routes" className="space-y-1">
@@ -177,10 +163,10 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
                   href={item.href}
                   onClick={onClose}
                   aria-current={active ? "page" : undefined}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                  className={`flex items-center justify-between py-2.5 px-2 text-[15px] transition-opacity ${
                     active
-                      ? "bg-elevated text-ink-primary border border-subtle"
-                      : "text-ink-secondary hover:text-ink-primary hover:bg-elevated/50"
+                      ? "text-ink-primary opacity-100 font-medium"
+                      : "text-ink-primary opacity-65 hover:opacity-100"
                   }`}
                 >
                   <span>{item.label}</span>
@@ -190,18 +176,17 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
             })}
           </nav>
 
-          {/* Runtime Health Snapshot */}
-          <div className="rounded-xl border border-subtle bg-elevated/50 p-3.5 space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
-              Local Stack Status
+          <div className="rounded-xl border border-subtle bg-elevated/45 p-3.5 space-y-2">
+            <p className="text-[10px] font-medium uppercase tracking-wider text-ink-secondary">
+              Runtime Status
             </p>
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 text-ink-secondary">
                 <Cpu className="w-3.5 h-3.5 text-accent-secondary" />
                 Ollama
               </span>
-              <span className={ollama.connected ? "text-accent-primary font-medium" : "text-status-warn"}>
-                {ollama.connected ? `Online (${modelCount})` : "Offline (Demo)"}
+              <span className={ollama.connected ? "text-accent-primary font-medium" : "text-ink-secondary"}>
+                {ollama.connected ? `${modelCount} model${modelCount === 1 ? "" : "s"}` : "Offline · Demo"}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
@@ -209,18 +194,17 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
                 <Database className="w-3.5 h-3.5 text-accent-primary" />
                 MongoDB
               </span>
-              <span className={mongo.connected ? "text-accent-primary font-medium" : "text-status-warn"}>
+              <span className={mongo.connected ? "text-accent-primary font-medium" : "text-ink-secondary"}>
                 {mongo.connected ? "Connected" : "Degraded"}
               </span>
             </div>
           </div>
 
-          {/* Primary Actions */}
           <div className="space-y-2.5">
             <Link
               href="/console"
               onClick={onClose}
-              className="btn-primary w-full flex items-center justify-center gap-2 text-xs py-2.5"
+              className="btn-contrast w-full flex items-center justify-center gap-2 text-xs py-2.5"
             >
               Launch Console
               <ArrowRight className="w-3.5 h-3.5" />
@@ -228,29 +212,27 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
             <Link
               href="/console?action=ingest"
               onClick={onClose}
-              className="btn-secondary w-full flex items-center justify-center gap-2 text-xs py-2.5"
+              className="btn-glass w-full flex items-center justify-center text-xs py-2.5"
             >
-              <Terminal className="w-3.5 h-3.5 text-accent-secondary" />
               Ingest Log
             </Link>
           </div>
         </div>
 
-        {/* Footer: Theme & Account */}
-        <div className="px-4 py-4 border-t border-subtle flex items-center justify-between gap-2">
+        <div className="px-5 py-4 border-t border-subtle flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={toggleTheme}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-subtle bg-elevated/70 text-xs text-ink-primary hover:border-subtle-hover transition-colors"
+            className="inline-flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-ink-secondary hover:text-ink-primary transition-colors"
           >
             {theme === "dark" ? (
               <>
-                <Sun className="w-3.5 h-3.5 text-status-warn" />
+                <Sun className="w-3.5 h-3.5" />
                 Light Mode
               </>
             ) : (
               <>
-                <Moon className="w-3.5 h-3.5 text-accent-secondary" />
+                <Moon className="w-3.5 h-3.5" />
                 Dark Mode
               </>
             )}
@@ -260,7 +242,7 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-status-error hover:bg-status-error/10 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs text-status-error hover:opacity-80 transition-opacity"
             >
               <LogOut className="w-3.5 h-3.5" />
               Sign Out
@@ -269,7 +251,7 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
             <Link
               href="/login"
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-accent-secondary hover:bg-accent-secondary/10 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs text-ink-secondary hover:text-ink-primary transition-colors"
             >
               <LogIn className="w-3.5 h-3.5" />
               Sign In

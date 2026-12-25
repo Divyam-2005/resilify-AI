@@ -30,17 +30,13 @@ const applyThemeToDom = (theme) => {
 const readInitialTheme = () => {
   if (typeof window === "undefined") return "dark";
   try {
-    const domTheme = document.documentElement.getAttribute("data-theme");
-    if (domTheme === "dark" || domTheme === "light") return domTheme;
-
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (stored === "dark" || stored === "light") return stored;
 
-    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
-      return "light";
-    }
+    const domTheme = document.documentElement.getAttribute("data-theme");
+    if (domTheme === "dark" || domTheme === "light") return domTheme;
   } catch {
-    // ignore storage/matchMedia errors
+    // ignore storage errors
   }
   return "dark";
 };
