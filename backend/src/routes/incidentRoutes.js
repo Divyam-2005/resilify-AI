@@ -17,6 +17,7 @@ const {
   verifyIncidentPatch,
 } = require('../controllers/incidentController');
 const { protect } = require('../middleware/auth');
+const { ensureDBConnection } = require('../config/db');
 const { validate } = require('../middleware/validate');
 const {
   analyzeIncidentSchema,
@@ -31,8 +32,8 @@ const router = express.Router();
 // Public endpoint: 3 realistic crash log presets (Null Pointer, DB Pool Exhaustion, Async Race Condition)
 router.get('/presets', getIncidentPresets);
 
-// All routes below require JWT authentication
-router.use(protect);
+// All routes below require cached MongoDB connection (Vercel cold start safety) + JWT auth
+router.use(ensureDBConnection({ required: true }), protect);
 
 router.get('/', validate(incidentListQuerySchema, 'query'), getIncidents);
 router.post('/analyze', validate(analyzeIncidentSchema, 'body'), analyzeIncident);

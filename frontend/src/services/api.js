@@ -8,9 +8,22 @@
  */
 import axios from "axios";
 
-export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api"
-).replace(/\/+$/, "");
+/**
+ * Normalizes NEXT_PUBLIC_API_URL without trailing slash and ensures the `/api`
+ * mount path is present. Falls back to `http://localhost:5000/api` ONLY in local dev.
+ */
+const resolveApiBaseUrl = () => {
+  const raw = (process.env.NEXT_PUBLIC_API_URL || "").trim();
+  if (!raw) {
+    return process.env.NODE_ENV === "development"
+      ? "http://localhost:5000/api"
+      : "/api";
+  }
+  const stripped = raw.replace(/\/+$/, "");
+  return stripped.endsWith("/api") ? stripped : `${stripped}/api`;
+};
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 const TOKEN_KEY = "resilify_token";
 const USER_KEY = "resilify_user";

@@ -1,10 +1,12 @@
 ﻿/**
- * Resilify AI - MongoDB Connection & Live Health Diagnostics
- * Uses Mongoose with connection pooling and non-blocking health probes.
+ * Resilify AI - MongoDB Connection & Live Health Diagnostics (v2 — Vercel Promise Cache)
+ * Caches Mongoose connection promises across serverless invocations so cold starts
+ * never query Mongoose before Atlas connects.
  */
 'use strict';
 
 const mongoose = require('mongoose');
+const AppError = require('../utils/AppError');
 
 const READY_STATE_LABELS = {
   0: 'disconnected',
@@ -13,62 +15,119 @@ const READY_STATE_LABELS = {
   3: 'disconnecting',
 };
 
-let listenersRegistered = false;
-let lastConnectError = null;
+const dbCache =
+  global.__resilifyMongooseCache ||
+  (global.__resilifyMongooseCache = {
+    promise: null,
+    listenersRegistered: false,
+    lastConnectError: null,
+  });
 
 const scrubUriSecrets = (msg) =>
   String(msg || '').replace(/mongodb(?:\+srv)?:\/\/[^\s"'`]+/gi, 'mongodb***://***@***');
 
 const registerConnectionListeners = () => {
-  if (listenersRegistered) return;
-  listenersRegistered = true;
+  if (dbCache.listenersRegistered) return;
+  dbCache.listenersRegistered = true;
 
   mongoose.connection.on('disconnected', () => {
+    dbCache.promise = null;
     console.warn('⚠️  MongoDB disconnected.');
   });
 
   mongoose.connection.on('error', (err) => {
-    console.error('❌ MongoDB connection error:', err.message);
+    dbCache.lastConnectError = scrubUriSecrets(err.message);
+    console.error('❌ MongoDB connection error:', dbCache.lastConnectError);
   });
 };
 
+const isDBConnected = () => mongoose.connection.readyState === 1;
+
 /**
- * Connects to MongoDB if MONGODB_URI is configured.
+ * Connects to MongoDB with promise caching across cold Vercel invocations.
  * Returns { connected: boolean, host?: string, reason?: string }.
  */
 const connectDB = async () => {
   registerConnectionListeners();
 
   if (mongoose.connection.readyState === 1) {
+    dbCache.lastConnectError = null;
     return { connected: true, host: mongoose.connection.host };
   }
 
-  const uri = process.env.MONGODB_URI;
+  const uri = process.env.MONGODB_URI || process.env.MONGO_URI;
   if (!uri) {
-    lastConnectError = 'MONGODB_URI is not configured.';
-    return { connected: false, reason: lastConnectError };
+    dbCache.lastConnectError = 'MONGODB_URI is not configured.';
+    return { connected: false, reason: dbCache.lastConnectError };
+  }
+
+  if (!dbCache.promise) {
+    dbCache.promise = mongoose
+      .connect(uri, {
+        maxPoolSize: process.env.VERCEL ? 5 : 10,
+        serverSelectionTimeoutMS: 10000,
+        socketTimeoutMS: 45000,
+      })
+      .then((conn) => {
+        dbCache.lastConnectError = null;
+        if (process.env.NODE_ENV !== 'test') {
+          console.log(`✅ MongoDB connected: ${conn.connection.host}`);
+        }
+        return conn;
+      })
+      .catch((error) => {
+        dbCache.promise = null;
+        dbCache.lastConnectError = scrubUriSecrets(error.message);
+        console.error('❌ MongoDB connection failed:', dbCache.lastConnectError);
+        throw error;
+      });
   }
 
   try {
-    const conn = await mongoose.connect(uri, {
-      maxPoolSize: 10,
-      serverSelectionTimeoutMS: 10000,
-      socketTimeoutMS: 45000,
-    });
-    lastConnectError = null;
-    console.log(`✅ MongoDB connected: ${conn.connection.host}`);
+    const conn = await dbCache.promise;
     return { connected: true, host: conn.connection.host };
   } catch (error) {
-    lastConnectError = scrubUriSecrets(error.message);
-    console.error('❌ MongoDB connection failed:', lastConnectError);
-    if (process.env.NODE_ENV === 'production') {
+    if (process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
       throw error;
     }
-    return { connected: false, reason: lastConnectError };
+    return { connected: false, reason: dbCache.lastConnectError || scrubUriSecrets(error.message) };
   }
 };
 
-const isDBConnected = () => mongoose.connection.readyState === 1;
+/**
+ * Express middleware that awaits cached MongoDB connection on incoming requests
+ * (critical for Vercel cold invocations).
+ */
+const ensureDBConnection = ({ required = false } = {}) => async (req, res, next) => {
+  try {
+    if (!isDBConnected() && (process.env.MONGODB_URI || process.env.MONGO_URI)) {
+      await connectDB();
+    }
+
+    if (required && !isDBConnected()) {
+      return next(
+        new AppError(
+          'Database is currently unavailable. Check MONGODB_URI configuration.',
+          503,
+          'DB_UNAVAILABLE',
+          { reason: dbCache.lastConnectError || 'Not connected to MongoDB.' }
+        )
+      );
+    }
+
+    return next();
+  } catch (err) {
+    if (!required) return next();
+    return next(
+      new AppError(
+        'Database connection failed.',
+        503,
+        'DB_UNAVAILABLE',
+        { reason: scrubUriSecrets(err.message) }
+      )
+    );
+  }
+};
 
 /**
  * Probes MongoDB connection state with a short ping timeout.
@@ -84,9 +143,10 @@ const getMongoHealth = async (timeoutMs = 2000) => {
       host: mongoose.connection.host || null,
       database: mongoose.connection.name || null,
       latencyMs: null,
-      error: process.env.MONGODB_URI
-        ? lastConnectError || 'Not connected to MongoDB.'
-        : 'MONGODB_URI is not configured.',
+      error:
+        process.env.MONGODB_URI || process.env.MONGO_URI
+          ? dbCache.lastConnectError || 'Not connected to MongoDB.'
+          : 'MONGODB_URI is not configured.',
     };
   }
 
@@ -113,9 +173,9 @@ const getMongoHealth = async (timeoutMs = 2000) => {
       host: mongoose.connection.host || null,
       database: mongoose.connection.name || null,
       latencyMs: Date.now() - start,
-      error: err.message,
+      error: scrubUriSecrets(err.message),
     };
   }
 };
 
-module.exports = { connectDB, isDBConnected, getMongoHealth };
+module.exports = { connectDB, isDBConnected, ensureDBConnection, getMongoHealth };

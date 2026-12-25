@@ -17,6 +17,7 @@ import {
   Square,
   Sparkles,
   Cpu,
+  Cloud,
   ArrowUpRight,
   Lightbulb,
   Code2,
@@ -234,40 +235,65 @@ export default function ConsolePage() {
   const [verificationCmds, setVerificationCmds] = useState([]);
   const [completedIncident, setCompletedIncident] = useState(null);
 
-  // Deduplicated model dropdown options from useAppStore (`GET /api/system/health`)
+  // Active AI runtime mode (`ollama` | `cloud` | `demo`) from GET /api/system/health
+  const runtime = systemHealth?.runtime || {};
+  const runtimeMode = runtime.mode || (systemHealth?.ollama?.connected ? "ollama" : "loading");
+  const providerLabel =
+    runtime.providerLabel ||
+    (runtimeMode === "cloud"
+      ? systemHealth?.cloud?.providerLabel || "Cloud LLM"
+      : runtimeMode === "ollama"
+      ? "Local Ollama"
+      : "Demo Simulator");
+
+  // Deduplicated model dropdown options scoped to the active provider
   const modelOptions = useMemo(() => {
     const ollama = systemHealth?.ollama || {};
+    const cloud = systemHealth?.cloud || {};
     const names = new Set();
-    if (Array.isArray(ollama.models)) {
-      ollama.models.forEach((m) => {
-        const name = typeof m === "string" ? m : m?.name;
-        if (name) names.add(name);
-      });
+
+    if (runtimeMode === "cloud") {
+      if (runtime.activeModel) names.add(runtime.activeModel);
+      if (cloud.model) names.add(cloud.model);
+    } else {
+      if (Array.isArray(ollama.models)) {
+        ollama.models.forEach((m) => {
+          const name = typeof m === "string" ? m : m?.name;
+          if (name) names.add(name);
+        });
+      }
+      if (ollama.configuredModel) names.add(ollama.configuredModel);
+      if (ollama.fallbackModel) names.add(ollama.fallbackModel);
+      if (cloud.configured && cloud.model) names.add(cloud.model);
     }
-    if (ollama.configuredModel) names.add(ollama.configuredModel);
-    if (ollama.fallbackModel) names.add(ollama.fallbackModel);
-    if (selectedModel) names.add(selectedModel);
+
+    if (selectedModel && selectedModel !== "demo-simulator") names.add(selectedModel);
     return Array.from(names);
-  }, [systemHealth, selectedModel]);
+  }, [systemHealth, runtimeMode, runtime.activeModel, selectedModel]);
 
-  const ollamaOffline =
-    systemHealth?.status !== "loading" && systemHealth?.ollama?.connected === false;
+  const noLiveLlmAvailable =
+    systemHealth?.status !== "loading" && runtimeMode === "demo";
 
-  // Auto-suggest Demo Mode gently if Ollama is offline and user hasn't manually toggled yet
+  // Auto-suggest Demo Mode ONLY when neither Local Ollama nor Cloud LLM is available
   useEffect(() => {
-    if (ollamaOffline && !userToggledDemoRef.current) {
+    if (noLiveLlmAvailable && !userToggledDemoRef.current) {
       setDemoMode(true);
       if (!demoNoticeShown) {
         markDemoNoticeShown();
         addToast({
-          title: "Ollama offline — Demo Mode active",
+          title: "No live LLM detected — Demo Mode active",
           description: "Streaming simulated 4-stage pipeline with real isolated sandbox checks.",
           variant: "warn",
           durationMs: 4800,
         });
       }
+    } else if (
+      (runtimeMode === "ollama" || runtimeMode === "cloud") &&
+      !userToggledDemoRef.current
+    ) {
+      setDemoMode(false);
     }
-  }, [ollamaOffline, demoNoticeShown, markDemoNoticeShown, addToast]);
+  }, [noLiveLlmAvailable, runtimeMode, demoNoticeShown, markDemoNoticeShown, addToast]);
 
   // Fetch presets if not already hydrated
   useEffect(() => {
@@ -582,12 +608,22 @@ export default function ConsolePage() {
               </ErrorBoundary>
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="font-display font-medium text-lg tracking-[-0.02em] text-ink-primary truncate">
                   Operator Console
                 </h1>
                 <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-subtle bg-elevated/70 text-ink-secondary">
                   {orbMode}
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full border border-subtle bg-elevated/55 text-ink-secondary">
+                  {demoMode || runtimeMode === "demo" ? (
+                    <Sparkles className="w-3 h-3 text-accent-primary" />
+                  ) : runtimeMode === "cloud" ? (
+                    <Cloud className="w-3 h-3 text-accent-secondary" />
+                  ) : (
+                    <Cpu className="w-3 h-3 text-accent-primary" />
+                  )}
+                  {demoMode ? "Demo Mode" : providerLabel}
                 </span>
               </div>
               <p className="text-xs text-ink-secondary truncate mt-0.5">{statusText}</p>
@@ -596,14 +632,18 @@ export default function ConsolePage() {
 
           {/* Right: Model Selector + Demo Toggle + Sample Crash + Stop Run */}
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Dynamic Ollama Model Selector */}
+            {/* Dynamic Provider Model Selector */}
             <div className="relative inline-flex items-center">
-              <Cpu className="w-3.5 h-3.5 text-accent-secondary absolute left-3 pointer-events-none" />
+              {runtimeMode === "cloud" ? (
+                <Cloud className="w-3.5 h-3.5 text-accent-secondary absolute left-3 pointer-events-none" />
+              ) : (
+                <Cpu className="w-3.5 h-3.5 text-accent-secondary absolute left-3 pointer-events-none" />
+              )}
               <select
-                aria-label="Active Ollama model"
+                aria-label="Active AI model"
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
-                disabled={analyzing}
+                disabled={analyzing || demoMode}
                 className="h-9 pl-8 pr-7 rounded-full border border-subtle bg-elevated/60 hover:border-subtle-hover font-mono text-[11px] text-ink-primary appearance-none focus:outline-none focus:border-accent-secondary max-w-[210px] truncate disabled:opacity-60"
               >
                 {modelOptions.map((m) => (
@@ -650,8 +690,8 @@ export default function ConsolePage() {
               }}
               disabled={analyzing}
               title={
-                ollamaOffline
-                  ? "Ollama is offline — Demo Mode streams the full 4-stage SSE pipeline & real sandbox"
+                noLiveLlmAvailable
+                  ? "No live Ollama or Cloud LLM configured — Demo Mode streams all 4 SSE stages & real sandbox checks"
                   : "Toggle deterministic offline-safe Demo Mode"
               }
               className={`h-9 px-3.5 rounded-full border text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-60 ${
@@ -687,11 +727,11 @@ export default function ConsolePage() {
           </div>
         </section>
 
-        {/* Quiet Auto-Suggested Demo Mode Notice when Ollama is Offline */}
-        {ollamaOffline && demoMode && (
+        {/* Quiet Auto-Suggested Demo Mode Notice when no live provider is configured */}
+        {noLiveLlmAvailable && demoMode && (
           <div className="px-4 py-2.5 rounded-xl border border-subtle bg-surface/70 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
             <span>
-              Local Ollama appears offline — <strong className="text-ink-primary font-medium">Demo Mode</strong> is enabled so you can stream all 4 SSE stages and real sandbox assertions immediately.
+              Neither local Ollama nor a Cloud LLM API key is configured — <strong className="text-ink-primary font-medium">Demo Mode</strong> is active so you can stream all 4 SSE stages and real sandbox assertions immediately.
             </span>
             <Link href="/sandbox" className="font-mono text-[11px] text-accent-secondary hover:underline">
               Open Sandbox Studio →

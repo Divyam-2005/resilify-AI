@@ -1,31 +1,46 @@
 /**
- * Resilify AI - System Health & Dynamic Ollama Discovery Controller
+ * Resilify AI - System Health & Dual-Mode AI Discovery Controller
  * GET /api/system/health
  */
 'use strict';
 
-const { getMongoHealth } = require('../config/db');
-const { discoverOllama } = require('../services/localAiService');
+const { connectDB, isDBConnected, getMongoHealth } = require('../config/db');
+const { resolveAiProvider } = require('../services/localAiService');
 const { getActiveRunCount } = require('../services/pipelineRegistry');
 
 const getSystemHealth = async (req, res, next) => {
   try {
-    const [mongodb, ollama] = await Promise.all([
+    // On cold Vercel invocations, lazily establish cached Atlas connection before probing
+    if (!isDBConnected() && (process.env.MONGODB_URI || process.env.MONGO_URI)) {
+      await connectDB();
+    }
+
+    const [mongodb, aiRuntime] = await Promise.all([
       getMongoHealth(2000),
-      discoverOllama(2500),
+      resolveAiProvider({ timeoutMs: 1500 }),
     ]);
 
-    const status = mongodb.connected && ollama.connected ? 'ok' : 'degraded';
+    const aiLive = aiRuntime.mode === 'ollama' || aiRuntime.mode === 'cloud';
+    const status = mongodb.connected && aiLive ? 'ok' : 'degraded';
 
     return res.status(200).json({
       status,
       service: 'Resilify AI Backend',
       version: '2.0.0',
+      environment: process.env.NODE_ENV || 'development',
+      vercel: Boolean(process.env.VERCEL),
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.round(process.uptime()),
       activePipelines: getActiveRunCount(),
+      runtime: {
+        mode: aiRuntime.mode,
+        providerLabel: aiRuntime.providerLabel,
+        activeModel: aiRuntime.activeModel,
+        configuredProvider: aiRuntime.configuredProvider,
+      },
       mongodb,
-      ollama,
+      ollama: aiRuntime.ollama,
+      cloud: aiRuntime.cloud,
     });
   } catch (err) {
     return next(err);

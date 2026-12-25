@@ -161,6 +161,13 @@ const streamAnalyzeIncident = async (req, res) => {
       controller.abort(createAbortError('Client closed SSE stream'));
     }
   };
+  const onReqClose = () => {
+    // Only abort on req 'close' when the underlying stream actually aborted prematurely
+    if (!res.writableEnded && (req.destroyed || !req.complete)) {
+      onDisconnect();
+    }
+  };
+  req.on('close', onReqClose);
   req.on('aborted', onDisconnect);
   res.on('close', onDisconnect);
 
@@ -183,6 +190,7 @@ const streamAnalyzeIncident = async (req, res) => {
     }
   } finally {
     clearInterval(heartbeat);
+    req.off('close', onReqClose);
     req.off('aborted', onDisconnect);
     res.off('close', onDisconnect);
     unregisterRun(incidentId);

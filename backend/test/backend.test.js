@@ -18,7 +18,13 @@ const { ruleBasedParse } = require('../src/agents/parserAgent');
 const { runVerification } = require('../src/services/sandboxService');
 const { runPipeline } = require('../src/services/incidentService');
 const { registerRun, cancelRun, unregisterRun } = require('../src/services/pipelineRegistry');
-const { getOllamaOpenAIBaseUrl, getModelChain } = require('../src/services/localAiService');
+const {
+  getOllamaOpenAIBaseUrl,
+  getCloudApiBaseUrl,
+  getModelChain,
+  resolveAiProvider,
+} = require('../src/services/localAiService');
+const exportedServerApp = require('../src/server');
 const { INCIDENT_PRESETS } = require('../src/data/presets');
 
 test('Incident schema persists v2 fields and defines required compound indexes', () => {
@@ -41,17 +47,57 @@ test('Incident schema persists v2 fields and defines required compound indexes',
   assert.ok(indexes.includes(JSON.stringify({ serviceName: 1 })), 'Missing { serviceName: 1 } index');
 });
 
-test('localAiService defaults strictly to local Ollama and honors requested + fallback model', () => {
-  delete process.env.LLM_BASE_URL;
-  delete process.env.LLM_MODEL;
-  delete process.env.LLM_FALLBACK_MODEL;
+test('localAiService supports dual-mode Ollama + Cloud provider resolution and Vercel defaults', async () => {
+  const prevEnv = {
+    VERCEL: process.env.VERCEL,
+    LLM_PROVIDER: process.env.LLM_PROVIDER,
+    LLM_API_KEY: process.env.LLM_API_KEY,
+    LLM_API_BASE_URL: process.env.LLM_API_BASE_URL,
+    LLM_MODEL: process.env.LLM_MODEL,
+    OLLAMA_BASE_URL: process.env.OLLAMA_BASE_URL,
+    LLM_BASE_URL: process.env.LLM_BASE_URL,
+    LLM_FALLBACK_MODEL: process.env.LLM_FALLBACK_MODEL,
+  };
 
-  assert.equal(getOllamaOpenAIBaseUrl(), 'http://localhost:11434/v1');
-  assert.doesNotMatch(getOllamaOpenAIBaseUrl(), /groq/i);
+  try {
+    delete process.env.OLLAMA_BASE_URL;
+    delete process.env.LLM_BASE_URL;
+    delete process.env.LLM_MODEL;
+    delete process.env.LLM_FALLBACK_MODEL;
+    delete process.env.LLM_API_BASE_URL;
 
-  const chain = getModelChain('codellama:7b');
-  assert.equal(chain[0], 'codellama:7b');
-  assert.equal(chain[1], 'llama3.2:1b-instruct-q4_K_M');
+    assert.equal(getOllamaOpenAIBaseUrl(), 'http://localhost:11434/v1');
+    assert.equal(getCloudApiBaseUrl(), 'https://api.groq.com/openai/v1');
+
+    const chain = getModelChain('codellama:7b', 'ollama');
+    assert.equal(chain[0], 'codellama:7b');
+    assert.equal(chain[1], 'llama3.2:1b-instruct-q4_K_M');
+
+    // Vercel + auto + LLM_API_KEY -> cloud mode
+    process.env.VERCEL = '1';
+    process.env.LLM_PROVIDER = 'auto';
+    process.env.LLM_API_KEY = 'gsk_test_fake_key_123';
+    const cloudResolved = await resolveAiProvider({ timeoutMs: 200 });
+    assert.equal(cloudResolved.mode, 'cloud');
+    assert.equal(cloudResolved.providerLabel, 'Groq Cloud');
+    assert.equal(cloudResolved.activeModel, 'llama-3.3-70b-versatile');
+
+    // Vercel + auto + no LLM_API_KEY -> graceful demo mode
+    delete process.env.LLM_API_KEY;
+    const demoResolved = await resolveAiProvider({ timeoutMs: 200 });
+    assert.equal(demoResolved.mode, 'demo');
+    assert.equal(demoResolved.providerLabel, 'Demo Simulator');
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('server.js exports Express app cleanly for Vercel without starting listener on require', () => {
+  assert.equal(typeof exportedServerApp, 'function');
+  assert.equal(exportedServerApp.get('trust proxy'), 1);
 });
 
 test('parserAgent fallback preserves CRITICAL severity (no downgrade to HIGH)', () => {
@@ -166,15 +212,36 @@ test('Live HTTP server: /api/system/health, /api/incidents/presets, /api/metrics
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. GET /api/system/health
+    // 1. GET /api/system/health (with dual-mode runtime + cloud metadata)
     const healthRes = await fetch(`${base}/api/system/health`);
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.ok(['ok', 'degraded'].includes(health.status));
+    assert.ok(['ollama', 'cloud', 'demo'].includes(health.runtime.mode));
+    assert.equal(typeof health.runtime.providerLabel, 'string');
+    assert.equal(typeof health.runtime.activeModel, 'string');
     assert.equal(typeof health.mongodb.connected, 'boolean');
     assert.equal(typeof health.ollama.connected, 'boolean');
     assert.equal(typeof health.ollama.baseUrl, 'string');
     assert.ok(Array.isArray(health.ollama.models));
+    assert.equal(typeof health.cloud.configured, 'boolean');
+
+    // 1b. CORS normalizes trailing slash on ALLOWED_ORIGINS
+    const prevAllowed = process.env.ALLOWED_ORIGINS;
+    process.env.ALLOWED_ORIGINS = 'https://resilify-demo.vercel.app/, http://localhost:3000/';
+    try {
+      const corsRes = await fetch(`${base}/api/health`, {
+        headers: { Origin: 'https://resilify-demo.vercel.app' },
+      });
+      assert.equal(corsRes.status, 200);
+      assert.equal(
+        corsRes.headers.get('access-control-allow-origin'),
+        'https://resilify-demo.vercel.app'
+      );
+    } finally {
+      if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGINS;
+      else process.env.ALLOWED_ORIGINS = prevAllowed;
+    }
 
     // 2. GET /api/incidents/presets
     const presetsRes = await fetch(`${base}/api/incidents/presets`);

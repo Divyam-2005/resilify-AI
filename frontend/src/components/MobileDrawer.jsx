@@ -88,6 +88,7 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
     };
   }, [open, onClose, returnFocusRef]);
 
+  const runtime = systemHealth?.runtime || {};
   const ollama = systemHealth?.ollama || {};
   const mongo = systemHealth?.mongodb || {};
   const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
@@ -183,10 +184,20 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 text-ink-secondary">
                 <Cpu className="w-3.5 h-3.5 text-accent-secondary" />
-                Ollama
+                AI Provider
               </span>
-              <span className={ollama.connected ? "text-accent-primary font-medium" : "text-ink-secondary"}>
-                {ollama.connected ? `${modelCount} model${modelCount === 1 ? "" : "s"}` : "Offline · Demo"}
+              <span
+                className={
+                  runtime.mode === "ollama" || runtime.mode === "cloud"
+                    ? "text-accent-primary font-medium"
+                    : "text-ink-secondary"
+                }
+              >
+                {runtime.mode === "ollama"
+                  ? `Ollama (${modelCount || 1})`
+                  : runtime.mode === "cloud"
+                  ? runtime.providerLabel || "Cloud LLM"
+                  : "Demo Mode"}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">

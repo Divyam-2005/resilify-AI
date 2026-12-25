@@ -185,6 +185,7 @@ const synthesizePatch = async ({
   rcaResult,
   rawLog,
   llmOnline = true,
+  provider = 'ollama',
   model,
   onDelta,
   signal,
@@ -206,6 +207,7 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
         systemPrompt: PATCH_SYSTEM_PROMPT,
         userPrompt,
         model,
+        provider,
         maxTokens: 1024,
         temperature: 0.2,
         onDelta,
@@ -237,6 +239,7 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
         validationErrors: issueSummary,
         schemaHint: PATCH_SCHEMA_HINT,
         model: streamed.modelUsed,
+        provider,
         maxTokens: 1024,
         signal,
       });

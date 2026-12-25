@@ -1,21 +1,19 @@
 ﻿/**
- * Resilify AI - Incident Processing Service (v2 — SSE & Cancellation)
+ * Resilify AI - Incident Processing Service (v2 — Dual-Mode AI + SSE + Cancellation)
  *
- * Orchestrates the 4-stage AI diagnostic pipeline + isolated sandbox verification:
- *   0. LLM_CHECK   - Dynamic Ollama discovery (or Demo Mode indicator)
+ * Resolves AI runtime automatically (`ollama` -> `cloud` -> `demo`) and orchestrates:
+ *   0. LLM_CHECK   - Provider resolution (Local Ollama, OpenAI-compatible Cloud, or Demo)
  *   1. PARSER      - Log Parser Agent (Zod-validated + CRITICAL-preserving fallback)
  *   2. RCA         - Root Cause Analysis Agent (Zod-validated + fallback)
  *   3. PATCH       - Patch Synthesis Agent (delta-only `llm:token` stream + Zod validation)
- *   4. SANDBOX     - Isolated allowlisted verification (`sandbox:stdout` + `sandbox:result`)
+ *   4. SANDBOX     - Isolated allowlisted verification in os.tmpdir() (`sandbox:stdout` + `sandbox:result`)
  *   5. PERSISTENCE - Saves full report (latencies, modelUsed, verificationResult) to MongoDB
- *
- * All stages honor AbortSignal for instant cancellation on client disconnect or cancel endpoint.
  */
 'use strict';
 
 const mongoose = require('mongoose');
 const {
-  discoverOllama,
+  resolveAiProvider,
   isAbortError,
   createAbortError,
 } = require('./localAiService');
@@ -28,9 +26,6 @@ const { resolveDemoScenario } = require('../data/presets');
 const { isDBConnected } = require('../config/db');
 const Incident = require('../models/Incident');
 
-/**
- * Abortable delay used for realistic SSE pacing in Demo Mode.
- */
 const abortableDelay = (ms, signal) =>
   new Promise((resolve, reject) => {
     if (signal && signal.aborted) {
@@ -57,9 +52,6 @@ const assertNotAborted = (signal) => {
   }
 };
 
-/**
- * Streams a string in small incremental token deltas for realistic Demo Mode SSE output.
- */
 const streamDemoTokens = async (text, onDelta, signal) => {
   const chunkSize = 28;
   for (let i = 0; i < text.length; i += chunkSize) {
@@ -77,20 +69,6 @@ const clampTitle = (rawTitle, fallback) => {
   return value.length > 200 ? `${value.slice(0, 197)}...` : value;
 };
 
-/**
- * Executes the full diagnostic pipeline and emits granular SSE events via `onEvent`.
- *
- * @param {object} opts
- * @param {string} [opts.incidentId] - Pre-allocated MongoDB ObjectId string
- * @param {string} opts.rawLog - Raw crash log or stack trace
- * @param {string} opts.serviceName - Microservice name
- * @param {string} [opts.userId] - Authenticated user ID
- * @param {string} [opts.model] - Optional requested Ollama model
- * @param {boolean} [opts.demoMode=false] - Reliable offline simulation + real sandbox
- * @param {boolean} [opts.runSandbox=true] - Execute isolated sandbox verification after patch synthesis
- * @param {Function} [opts.onEvent] - Event sink `(eventName, payload) => void`
- * @param {AbortSignal} [opts.signal] - Cancellation signal
- */
 const runPipeline = async ({
   incidentId,
   rawLog,
@@ -134,36 +112,75 @@ const runPipeline = async ({
   try {
     assertNotAborted(signal);
 
-    let llmOnline = false;
+    // ─── Stage 0: Provider Resolution (Local Ollama -> Cloud LLM -> Demo) ────
+    currentStage = 'LLM_CHECK';
+    updateRunStage(idStr, currentStage);
+    emit('stage:start', {
+      stage: currentStage,
+      message: demoMode
+        ? 'Demo mode active — initializing deterministic simulator...'
+        : 'Resolving AI runtime (Local Ollama / Cloud LLM)...',
+      demoMode: Boolean(demoMode),
+    });
+
+    const t0 = Date.now();
+    let runtime;
+    if (demoMode) {
+      await abortableDelay(80, signal);
+      runtime = {
+        mode: 'demo',
+        providerLabel: 'Demo Simulator',
+        activeModel: 'demo-simulator',
+        ollama: { connected: false, models: [] },
+        cloud: { configured: false },
+      };
+    } else {
+      runtime = await resolveAiProvider({
+        requestedModel: model,
+        timeoutMs: 1500,
+        signal,
+      });
+    }
+    stageLatencies.llmCheckMs = Date.now() - t0;
+
+    const effectiveDemoMode = Boolean(demoMode) || runtime.mode === 'demo';
+    const activeProvider = runtime.mode === 'cloud' ? 'cloud' : 'ollama';
+
+    emit('stage:complete', {
+      stage: currentStage,
+      latencyMs: stageLatencies.llmCheckMs,
+      data: {
+        online: runtime.mode === 'ollama' || runtime.mode === 'cloud',
+        mode: effectiveDemoMode ? 'demo' : runtime.mode,
+        providerLabel: effectiveDemoMode ? 'Demo Simulator' : runtime.providerLabel,
+        activeModel: effectiveDemoMode ? 'demo-simulator' : runtime.activeModel,
+        demoMode: effectiveDemoMode,
+        availableModels: Array.isArray(runtime.ollama?.models)
+          ? runtime.ollama.models.map((m) => m.name)
+          : [],
+      },
+    });
+
     let parsedData;
     let rcaResult;
     let patchResult;
     let verificationResult = null;
-    let modelUsed = demoMode ? 'demo-simulator' : 'rule-based-fallback';
+    let modelUsed = effectiveDemoMode ? 'demo-simulator' : runtime.activeModel || 'rule-based-fallback';
     let usedFallback = false;
 
-    if (demoMode) {
+    if (effectiveDemoMode) {
       const scenario = resolveDemoScenario(rawLog, serviceName);
-
-      // ─── Stage 0: Demo Health Check ─────────────────────────────────────────
-      currentStage = 'LLM_CHECK';
-      updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Demo mode active — bypassing live Ollama dependency...', demoMode: true });
-      const t0 = Date.now();
-      await abortableDelay(100, signal);
-      stageLatencies.llmCheckMs = Date.now() - t0;
-      emit('stage:complete', {
-        stage: currentStage,
-        latencyMs: stageLatencies.llmCheckMs,
-        data: { online: false, demoMode: true, scenario: scenario.key },
-      });
 
       // ─── Stage 1: Demo Log Parser ───────────────────────────────────────────
       currentStage = 'PARSER';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Parsing stack trace & classifying severity...', demoMode: true });
+      emit('stage:start', {
+        stage: currentStage,
+        message: 'Parsing stack trace & classifying severity...',
+        demoMode: true,
+      });
       const t1 = Date.now();
-      await abortableDelay(180, signal);
+      await abortableDelay(160, signal);
       parsedData = { ...scenario.parsedData, usedFallback: false, modelUsed: 'demo-simulator' };
       stageLatencies.parserMs = Date.now() - t1;
       emit('stage:complete', {
@@ -177,9 +194,13 @@ const runPipeline = async ({
       // ─── Stage 2: Demo Root Cause Analysis ──────────────────────────────────
       currentStage = 'RCA';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Tracing failure frames & scoring root cause...', demoMode: true });
+      emit('stage:start', {
+        stage: currentStage,
+        message: 'Tracing failure frames & scoring root cause...',
+        demoMode: true,
+      });
       const t2 = Date.now();
-      await abortableDelay(220, signal);
+      await abortableDelay(200, signal);
       rcaResult = { ...scenario.rcaResult, usedFallback: false, modelUsed: 'demo-simulator' };
       stageLatencies.rcaMs = Date.now() - t2;
       emit('stage:complete', {
@@ -193,7 +214,11 @@ const runPipeline = async ({
       // ─── Stage 3: Demo Patch Synthesis (Streaming incremental deltas) ───────
       currentStage = 'PATCH';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Streaming synthesized code patch...', demoMode: true });
+      emit('stage:start', {
+        stage: currentStage,
+        message: 'Streaming synthesized code patch...',
+        demoMode: true,
+      });
       const t3 = Date.now();
       patchResult = { ...scenario.patchResult, usedFallback: false, modelUsed: 'demo-simulator' };
       const serializedDemoPatch = JSON.stringify(
@@ -219,33 +244,23 @@ const runPipeline = async ({
         data: { patchResult },
       });
     } else {
-      // ─── Stage 0: Ollama Discovery ──────────────────────────────────────────
-      currentStage = 'LLM_CHECK';
-      updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Probing local Ollama runtime (/api/tags)...', demoMode: false });
-      const t0 = Date.now();
-      const discovery = await discoverOllama(2500, signal);
-      llmOnline = discovery.connected;
-      stageLatencies.llmCheckMs = Date.now() - t0;
-      emit('stage:complete', {
-        stage: currentStage,
-        latencyMs: stageLatencies.llmCheckMs,
-        data: {
-          online: llmOnline,
-          baseUrl: discovery.baseUrl,
-          configuredModel: model || discovery.configuredModel,
-          fallbackModel: discovery.fallbackModel,
-          availableModels: discovery.models.map((m) => m.name),
-        },
-      });
+      const targetModel = model || runtime.activeModel;
 
       // ─── Stage 1: Log Parser Agent ──────────────────────────────────────────
       assertNotAborted(signal);
       currentStage = 'PARSER';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Categorizing error type and severity...' });
+      emit('stage:start', {
+        stage: currentStage,
+        message: `Categorizing error and severity via ${runtime.providerLabel}...`,
+      });
       const t1 = Date.now();
-      parsedData = await parseLog(rawLog, { llmOnline, model, signal });
+      parsedData = await parseLog(rawLog, {
+        llmOnline: true,
+        provider: activeProvider,
+        model: targetModel,
+        signal,
+      });
       stageLatencies.parserMs = Date.now() - t1;
       if (parsedData.usedFallback) usedFallback = true;
       if (parsedData.modelUsed && parsedData.modelUsed !== 'rule-based-fallback') {
@@ -264,9 +279,17 @@ const runPipeline = async ({
       assertNotAborted(signal);
       currentStage = 'RCA';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Analyzing stack frames for root cause...' });
+      emit('stage:start', {
+        stage: currentStage,
+        message: `Analyzing stack frames via ${runtime.providerLabel}...`,
+      });
       const t2 = Date.now();
-      rcaResult = await analyzeRootCause(parsedData, rawLog, { llmOnline, model, signal });
+      rcaResult = await analyzeRootCause(parsedData, rawLog, {
+        llmOnline: true,
+        provider: activeProvider,
+        model: targetModel,
+        signal,
+      });
       stageLatencies.rcaMs = Date.now() - t2;
       if (rcaResult.usedFallback) usedFallback = true;
       if (rcaResult.modelUsed && rcaResult.modelUsed !== 'rule-based-fallback') {
@@ -285,14 +308,18 @@ const runPipeline = async ({
       assertNotAborted(signal);
       currentStage = 'PATCH';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Synthesizing verified code patch...' });
+      emit('stage:start', {
+        stage: currentStage,
+        message: `Synthesizing verified code patch via ${runtime.providerLabel}...`,
+      });
       const t3 = Date.now();
       patchResult = await synthesizePatch({
         parsedData,
         rcaResult,
         rawLog,
-        llmOnline,
-        model,
+        llmOnline: true,
+        provider: activeProvider,
+        model: targetModel,
         onDelta: (delta) => emit('llm:token', { stage: 'PATCH', delta }),
         signal,
       });
@@ -316,7 +343,10 @@ const runPipeline = async ({
       assertNotAborted(signal);
       currentStage = 'SANDBOX';
       updateRunStage(idStr, currentStage);
-      emit('stage:start', { stage: currentStage, message: 'Running isolated patch syntax & assertion verification...' });
+      emit('stage:start', {
+        stage: currentStage,
+        message: 'Running isolated patch syntax & assertion verification...',
+      });
       const t4 = Date.now();
       verificationResult = await runVerification({
         command: 'sandbox:verify',
@@ -338,7 +368,10 @@ const runPipeline = async ({
     assertNotAborted(signal);
     currentStage = 'PERSISTENCE';
     updateRunStage(idStr, currentStage);
-    emit('stage:start', { stage: currentStage, message: 'Persisting diagnostic report & telemetry...' });
+    emit('stage:start', {
+      stage: currentStage,
+      message: 'Persisting diagnostic report & telemetry...',
+    });
     const t5 = Date.now();
 
     const incidentPayload = {
@@ -365,7 +398,7 @@ const runPipeline = async ({
       confidenceScore: rcaResult.confidenceScore,
       modelUsed,
       usedFallback,
-      demoMode: Boolean(demoMode),
+      demoMode: effectiveDemoMode,
       stageLatencies: {
         ...stageLatencies,
         persistenceMs: 0,
@@ -404,7 +437,9 @@ const runPipeline = async ({
       stageLatencies,
       modelUsed,
       usedFallback,
-      demoMode: Boolean(demoMode),
+      demoMode: effectiveDemoMode,
+      providerMode: effectiveDemoMode ? 'demo' : runtime.mode,
+      providerLabel: effectiveDemoMode ? 'Demo Simulator' : runtime.providerLabel,
     });
 
     return savedIncident;

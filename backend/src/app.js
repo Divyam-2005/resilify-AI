@@ -1,6 +1,7 @@
 /**
- * Resilify AI - Express App Configuration (v2)
- * Configures security headers, CORS, body parsing, routes, and centralized error handling.
+ * Resilify AI - Express App Configuration (v2 — Local + Vercel Serverless)
+ * Configures trust proxy, normalized CORS, cached DB connection middleware,
+ * routes, and centralized error handling.
  */
 'use strict';
 
@@ -14,30 +15,43 @@ const incidentRoutes = require('./routes/incidentRoutes');
 const metricRoutes = require('./routes/metricRoutes');
 const webhookRoutes = require('./routes/webhookRoutes');
 const systemRoutes = require('./routes/systemRoutes');
-const { isDBConnected } = require('./config/db');
+const { isDBConnected, ensureDBConnection } = require('./config/db');
 const AppError = require('./utils/AppError');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
 const app = express();
 
+// Trust Vercel / reverse-proxy headers (X-Forwarded-For, X-Forwarded-Proto)
+app.set('trust proxy', 1);
+
 // ─── Security Headers ─────────────────────────────────────────────────────────
 app.use(helmet());
 
-// ─── CORS (supports single FRONTEND_URL or comma-separated ALLOWED_ORIGINS) ──
+// ─── Normalized CORS (strips trailing slashes, supports comma-separated origins) ──
+const normalizeOrigin = (value) => String(value || '').trim().replace(/\/+$/, '');
+
 const parseAllowedOrigins = () => {
-  const configured = process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || 'http://localhost:3000';
-  return configured
+  const raw = [process.env.ALLOWED_ORIGINS, process.env.FRONTEND_URL]
+    .filter(Boolean)
+    .join(',');
+  const list = raw
     .split(',')
-    .map((origin) => origin.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
+
+  if (list.length === 0) {
+    list.push('http://localhost:3000', 'http://127.0.0.1:3000');
+  }
+  return Array.from(new Set(list));
 };
 
 app.use(
   cors({
     origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const normalized = normalizeOrigin(origin);
       const allowedOrigins = parseAllowedOrigins();
-      // Allow non-browser / server-to-server requests with no Origin header
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (allowedOrigins.includes(normalized)) {
         return callback(null, true);
       }
       return callback(
@@ -60,23 +74,32 @@ if (process.env.NODE_ENV === 'development') {
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// ─── Lightweight Health Probe (use /api/system/health for MongoDB + Ollama) ──
+// ─── Root & Lightweight Health Probe ──────────────────────────────────────────
+app.get('/', (req, res) => {
+  res.status(200).json({
+    service: 'Resilify AI Backend',
+    version: '2.0.0',
+    health: '/api/system/health',
+  });
+});
+
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     status: isDBConnected() ? 'ok' : 'degraded',
     service: 'Resilify AI Backend',
     version: '2.0.0',
+    vercel: Boolean(process.env.VERCEL),
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV || 'development',
   });
 });
 
-// ─── API Routes ───────────────────────────────────────────────────────────────
+// ─── API Routes (with serverless DB connection assurance) ─────────────────────
 app.use('/api/system', systemRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/incidents', incidentRoutes);
-app.use('/api/metrics', metricRoutes);
-app.use('/api/webhooks', webhookRoutes);
+app.use('/api/metrics', ensureDBConnection({ required: false }), metricRoutes);
+app.use('/api/webhooks', ensureDBConnection({ required: true }), webhookRoutes);
 
 // ─── 404 & Centralized Error Handler ──────────────────────────────────────────
 app.use(notFound);

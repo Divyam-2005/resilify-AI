@@ -7,13 +7,14 @@
 const express = require('express');
 const { register, login, getMe } = require('../controllers/authController');
 const { protect } = require('../middleware/auth');
+const { ensureDBConnection } = require('../config/db');
 const { validate } = require('../middleware/validate');
 const { registerSchema, loginSchema } = require('../validation/schemas');
 
 const router = express.Router();
 
-router.post('/register', validate(registerSchema, 'body'), register);
-router.post('/login', validate(loginSchema, 'body'), login);
-router.get('/me', protect, getMe);
+router.post('/register', validate(registerSchema, 'body'), ensureDBConnection({ required: true }), register);
+router.post('/login', validate(loginSchema, 'body'), ensureDBConnection({ required: true }), login);
+router.get('/me', ensureDBConnection({ required: true }), protect, getMe);
 
 module.exports = router;

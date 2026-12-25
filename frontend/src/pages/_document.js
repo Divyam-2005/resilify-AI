@@ -1,7 +1,7 @@
 ﻿/**
  * Resilify AI — Next.js Custom Document (v2)
- * Loads Plus Jakarta Sans, Inter, and JetBrains Mono and runs a zero-flash
- * synchronous theme bootstrap defaulting first-time visitors to Dark Mode (#07090F).
+ * Loads Plus Jakarta Sans, Inter, and JetBrains Mono, links PWA manifest + icons,
+ * and runs a zero-flash synchronous theme bootstrap defaulting first-time visitors to Dark Mode.
  */
 import { Html, Head, Main, NextScript } from "next/document";
 
@@ -12,6 +12,13 @@ export default function Document() {
     <Html lang="en" data-theme="dark" suppressHydrationWarning>
       <Head>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="apple-touch-icon" href="/resilify-logo.png" />
+        <link rel="manifest" href="/manifest.json" />
+        <meta name="application-name" content="Resilify AI" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <meta name="theme-color" content="#07090F" media="(prefers-color-scheme: dark)" />
+        <meta name="theme-color" content="#EEF2F6" media="(prefers-color-scheme: light)" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

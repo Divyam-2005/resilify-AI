@@ -139,7 +139,7 @@ Rules:
 /**
  * Main Log Parser stage entry point.
  */
-const parseLog = async (rawLog, { llmOnline = true, model, signal } = {}) => {
+const parseLog = async (rawLog, { llmOnline = true, provider = 'ollama', model, signal } = {}) => {
   if (llmOnline) {
     try {
       const { data, modelUsed, repaired } = await generateStructuredJSON({
@@ -148,6 +148,7 @@ const parseLog = async (rawLog, { llmOnline = true, model, signal } = {}) => {
         schema: parserOutputSchema,
         schemaHint: PARSER_SCHEMA_HINT,
         model,
+        provider,
         maxTokens: 256,
         temperature: 0.05,
         signal,

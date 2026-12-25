@@ -86,7 +86,11 @@ Guidelines:
 /**
  * Main Root Cause Analysis stage entry point.
  */
-const analyzeRootCause = async (parsedData, rawLog, { llmOnline = true, model, signal } = {}) => {
+const analyzeRootCause = async (
+  parsedData,
+  rawLog,
+  { llmOnline = true, provider = 'ollama', model, signal } = {}
+) => {
   if (llmOnline) {
     try {
       const userPrompt = `Error Classification:
@@ -106,6 +110,7 @@ Perform root cause analysis and return ONLY valid JSON.`;
         schema: rcaOutputSchema,
         schemaHint: RCA_SCHEMA_HINT,
         model,
+        provider,
         maxTokens: 450,
         temperature: 0.1,
         signal,

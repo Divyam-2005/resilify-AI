@@ -79,9 +79,15 @@ export const useAppStore = create((set, get) => ({
     get().setTheme(next);
   },
 
-  // ─── Live System Health & Ollama Models ───────────────────────────────────
+  // ─── Live System Health & Dual-Mode AI Runtime (Ollama / Cloud / Demo) ───
   systemHealth: {
     status: "loading",
+    runtime: {
+      mode: "loading",
+      providerLabel: "Checking runtime",
+      activeModel: "",
+      configuredProvider: "auto",
+    },
     mongodb: { connected: false, state: "unknown", latencyMs: null },
     ollama: {
       connected: false,
@@ -90,6 +96,12 @@ export const useAppStore = create((set, get) => ({
       fallbackModel: "llama3.2:1b-instruct-q4_K_M",
       models: [],
       latencyMs: null,
+    },
+    cloud: {
+      configured: false,
+      providerLabel: "Groq Cloud",
+      baseUrl: "https://api.groq.com/openai/v1",
+      model: "llama-3.3-70b-versatile",
     },
     lastCheckedAt: null,
     error: null,
@@ -118,20 +130,53 @@ export const useAppStore = create((set, get) => ({
     try {
       const data = await getSystemHealth();
       const models = Array.isArray(data?.ollama?.models) ? data.ollama.models : [];
-      const currentSelection = get().selectedModel || readStoredModel();
       const discoveredNames = models
         .map((m) => (typeof m === "string" ? m : m?.name))
         .filter(Boolean);
 
-      const defaultModel =
-        currentSelection ||
-        discoveredNames[0] ||
-        data?.ollama?.configuredModel ||
-        "qwen2.5-coder:1.5b-instruct-q4_K_M";
+      const runtime = data?.runtime || {
+        mode: data?.ollama?.connected ? "ollama" : data?.cloud?.configured ? "cloud" : "demo",
+        providerLabel: data?.ollama?.connected
+          ? "Local Ollama"
+          : data?.cloud?.configured
+          ? data?.cloud?.providerLabel || "Cloud LLM"
+          : "Demo Simulator",
+        activeModel:
+          discoveredNames[0] ||
+          data?.cloud?.model ||
+          data?.ollama?.configuredModel ||
+          "demo-simulator",
+        configuredProvider: "auto",
+      };
+
+      const cloud = {
+        configured: Boolean(data?.cloud?.configured),
+        providerLabel: data?.cloud?.providerLabel || "Groq Cloud",
+        baseUrl: data?.cloud?.baseUrl || "https://api.groq.com/openai/v1",
+        model: data?.cloud?.model || "llama-3.3-70b-versatile",
+      };
+
+      const currentSelection = get().selectedModel || readStoredModel();
+      const validPool =
+        runtime.mode === "cloud"
+          ? [cloud.model, runtime.activeModel].filter(Boolean)
+          : runtime.mode === "ollama"
+          ? [...discoveredNames, data?.ollama?.configuredModel, data?.ollama?.fallbackModel].filter(Boolean)
+          : [];
+
+      const resolvedModel =
+        currentSelection && (validPool.length === 0 || validPool.includes(currentSelection))
+          ? currentSelection
+          : runtime.activeModel ||
+            discoveredNames[0] ||
+            cloud.model ||
+            data?.ollama?.configuredModel ||
+            "qwen2.5-coder:1.5b-instruct-q4_K_M";
 
       set({
         systemHealth: {
           status: data?.status || "degraded",
+          runtime,
           mongodb: data?.mongodb || { connected: false, state: "disconnected" },
           ollama: {
             connected: Boolean(data?.ollama?.connected),
@@ -142,10 +187,11 @@ export const useAppStore = create((set, get) => ({
             latencyMs: data?.ollama?.latencyMs ?? null,
             error: data?.ollama?.error || null,
           },
+          cloud,
           lastCheckedAt: new Date().toISOString(),
           error: null,
         },
-        selectedModel: defaultModel,
+        selectedModel: resolvedModel,
         healthLoading: false,
       });
     } catch (err) {
@@ -154,13 +200,19 @@ export const useAppStore = create((set, get) => ({
         systemHealth: {
           ...state.systemHealth,
           status: "offline",
+          runtime: {
+            mode: "demo",
+            providerLabel: "Backend Offline",
+            activeModel: "demo-simulator",
+            configuredProvider: state.systemHealth.runtime?.configuredProvider || "auto",
+          },
           mongodb: { ...state.systemHealth.mongodb, connected: false, state: "unreachable" },
           ollama: { ...state.systemHealth.ollama, connected: false },
           lastCheckedAt: new Date().toISOString(),
           error: err?.message || "Backend unreachable",
         },
         selectedModel:
-          currentSelection || state.systemHealth.ollama.configuredModel || "qwen2.5-coder:1.5b-instruct-q4_K_M",
+          currentSelection || state.systemHealth.ollama.configuredModel || "llama-3.3-70b-versatile",
         healthLoading: false,
       }));
     }

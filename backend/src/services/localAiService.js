@@ -1,11 +1,14 @@
 ﻿/**
- * Resilify AI - Local Ollama AI Service (v2)
+ * Resilify AI - Dual-Mode AI Service (v2 — Local Ollama + OpenAI-Compatible Cloud LLM)
  *
- * Strictly targets local Ollama (OpenAI-compatible /v1 + native /api/tags discovery).
- * - Zero cloud/Groq fallback defaults.
- * - Honors requested `model` with automatic failover to `LLM_FALLBACK_MODEL`.
- * - Streams incremental token deltas only (fixes O(n^2) accumulated string bug).
- * - Supports AbortSignal cancellation and Zod-validated JSON with 1 targeted repair retry.
+ * Provider resolution (`LLM_PROVIDER=auto | ollama | cloud`):
+ *   1. When running locally (`!process.env.VERCEL`) and Ollama responds to `/api/tags`,
+ *      use Local Ollama with full model selection + `LLM_FALLBACK_MODEL` failover.
+ *   2. Otherwise, if `LLM_API_KEY` is configured, use the OpenAI-compatible Cloud LLM
+ *      (`LLM_API_BASE_URL`, default `https://api.groq.com/openai/v1`, default model
+ *      `llama-3.3-70b-versatile`) with Zod validation & single JSON-repair retry.
+ *   3. Otherwise, resolve cleanly to `demo` mode so visitors always get a working
+ *      4-stage SSE + isolated sandbox experience.
  */
 'use strict';
 
@@ -16,36 +19,92 @@ const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:1.5b-instruct-q4_K_M';
 const DEFAULT_OLLAMA_FALLBACK_MODEL = 'llama3.2:1b-instruct-q4_K_M';
 const DEFAULT_OLLAMA_API_KEY = 'ollama';
 
-let _client = null;
-let _clientKey = '';
+const DEFAULT_CLOUD_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_CLOUD_MODEL = 'llama-3.3-70b-versatile';
+
+const _clients = new Map();
 
 const sanitizeModelName = (name) => {
   if (!name || typeof name !== 'string') return '';
   return name.replace(/[\u2010-\u2015\u2212]/g, '-').trim();
 };
 
+const getConfiguredProviderMode = () => {
+  const mode = String(process.env.LLM_PROVIDER || 'auto').trim().toLowerCase();
+  if (mode === 'ollama' || mode === 'cloud' || mode === 'auto') return mode;
+  return 'auto';
+};
+
+// ─── Local Ollama Config Helpers ──────────────────────────────────────────────
+
 const getOllamaOpenAIBaseUrl = () => {
-  const raw = (process.env.LLM_BASE_URL || DEFAULT_OLLAMA_BASE_URL).trim();
+  const raw = (
+    process.env.OLLAMA_BASE_URL ||
+    process.env.LLM_BASE_URL ||
+    DEFAULT_OLLAMA_BASE_URL
+  ).trim();
   return raw.replace(/\/+$/, '');
 };
 
-const getOllamaNativeBaseUrl = () => {
-  const openaiUrl = getOllamaOpenAIBaseUrl();
-  return openaiUrl.replace(/\/v1$/i, '');
-};
+const getOllamaNativeBaseUrl = () => getOllamaOpenAIBaseUrl().replace(/\/v1$/i, '');
 
 const getConfiguredModel = () =>
-  sanitizeModelName(process.env.LLM_MODEL) || DEFAULT_OLLAMA_MODEL;
+  sanitizeModelName(process.env.OLLAMA_MODEL) ||
+  (getConfiguredProviderMode() === 'ollama' ? sanitizeModelName(process.env.LLM_MODEL) : '') ||
+  DEFAULT_OLLAMA_MODEL;
 
 const getFallbackModel = () =>
   sanitizeModelName(process.env.LLM_FALLBACK_MODEL) || DEFAULT_OLLAMA_FALLBACK_MODEL;
 
+// ─── Cloud OpenAI-Compatible Config Helpers ───────────────────────────────────
+
+const getCloudApiBaseUrl = () => {
+  const raw = (process.env.LLM_API_BASE_URL || DEFAULT_CLOUD_BASE_URL).trim();
+  return raw.replace(/\/+$/, '');
+};
+
+const hasCloudApiKey = () => {
+  const raw = String(process.env.LLM_API_KEY || '').trim();
+  if (!raw) return false;
+  const lower = raw.toLowerCase();
+  if (lower === 'ollama' || lower.includes('replace_me') || lower === 'your_api_key_here') {
+    return false;
+  }
+  return true;
+};
+
+const getCloudModel = () =>
+  sanitizeModelName(process.env.LLM_MODEL) || DEFAULT_CLOUD_MODEL;
+
+const inferCloudProviderLabel = (baseUrl = getCloudApiBaseUrl()) => {
+  const lower = String(baseUrl || '').toLowerCase();
+  if (lower.includes('groq.com')) return 'Groq Cloud';
+  if (lower.includes('openrouter.ai')) return 'OpenRouter';
+  if (lower.includes('generativelanguage.googleapis.com')) return 'Gemini OpenAI API';
+  if (lower.includes('api.openai.com')) return 'OpenAI';
+  return 'Cloud LLM';
+};
+
+const getCloudInfo = (requestedModel) => {
+  const baseUrl = getCloudApiBaseUrl();
+  const model = sanitizeModelName(requestedModel) || getCloudModel();
+  return {
+    configured: hasCloudApiKey(),
+    providerLabel: inferCloudProviderLabel(baseUrl),
+    baseUrl,
+    model,
+  };
+};
+
 /**
- * Builds deduplicated ordered list of models to try:
- *   1. Explicitly requested model (or configured LLM_MODEL)
- *   2. LLM_FALLBACK_MODEL (if distinct)
+ * Builds deduplicated ordered list of models to try for the chosen provider.
  */
-const getModelChain = (requestedModel) => {
+const getModelChain = (requestedModel, provider = 'ollama') => {
+  if (provider === 'cloud') {
+    const primary = sanitizeModelName(requestedModel) || getCloudModel();
+    return [primary];
+  }
+
   const primary = sanitizeModelName(requestedModel) || getConfiguredModel();
   const fallback = getFallbackModel();
   const chain = [primary];
@@ -72,23 +131,26 @@ const createAbortError = (reason = 'Operation aborted') => {
   return err;
 };
 
-const getClient = () => {
-  const baseURL = getOllamaOpenAIBaseUrl();
-  const apiKey = process.env.LLM_API_KEY || DEFAULT_OLLAMA_API_KEY;
-  const timeout = parseInt(process.env.LLM_TIMEOUT_MS, 10) || 90000;
-  const cacheKey = `${baseURL}|${apiKey}|${timeout}`;
+const getClient = (provider = 'ollama') => {
+  const isCloud = provider === 'cloud';
+  const baseURL = isCloud ? getCloudApiBaseUrl() : getOllamaOpenAIBaseUrl();
+  const apiKey = isCloud ? String(process.env.LLM_API_KEY || '').trim() : DEFAULT_OLLAMA_API_KEY;
+  const timeout = parseInt(process.env.LLM_TIMEOUT_MS, 10) || (isCloud ? 45000 : 90000);
+  const cacheKey = `${provider}|${baseURL}|${apiKey.slice(0, 8)}|${timeout}`;
 
-  if (!_client || _clientKey !== cacheKey) {
-    _client = new OpenAI({
-      baseURL,
-      apiKey,
-      timeout,
-      maxRetries: 0,
-    });
-    _clientKey = cacheKey;
+  if (!_clients.has(cacheKey)) {
+    _clients.set(
+      cacheKey,
+      new OpenAI({
+        baseURL,
+        apiKey,
+        timeout,
+        maxRetries: 0,
+      })
+    );
   }
 
-  return _client;
+  return _clients.get(cacheKey);
 };
 
 /**
@@ -123,18 +185,25 @@ const createTimeoutSignal = (timeoutMs, externalSignal) => {
 
 // ─── Dynamic Ollama Discovery (/api/tags) ─────────────────────────────────────
 
-/**
- * Queries Ollama's native `/api/tags` endpoint with a short timeout.
- * @param {number} [timeoutMs=2500]
- * @param {AbortSignal} [externalSignal]
- */
-const discoverOllama = async (timeoutMs = 2500, externalSignal) => {
+const discoverOllama = async (timeoutMs = 1500, externalSignal) => {
   const nativeBaseUrl = getOllamaNativeBaseUrl();
-  const tagsUrl = `${nativeBaseUrl}/api/tags`;
   const configuredModel = getConfiguredModel();
   const fallbackModel = getFallbackModel();
-  const start = Date.now();
 
+  if (process.env.VERCEL) {
+    return {
+      connected: false,
+      baseUrl: nativeBaseUrl,
+      configuredModel,
+      fallbackModel,
+      models: [],
+      latencyMs: null,
+      error: 'Local Ollama probe skipped on Vercel serverless runtime.',
+    };
+  }
+
+  const tagsUrl = `${nativeBaseUrl}/api/tags`;
+  const start = Date.now();
   const { signal, cleanup } = createTimeoutSignal(timeoutMs, externalSignal);
 
   try {
@@ -185,7 +254,10 @@ const discoverOllama = async (timeoutMs = 2500, externalSignal) => {
       fallbackModel,
       models: [],
       latencyMs: Date.now() - start,
-      error: err.name === 'AbortError' ? `Ollama health probe timed out after ${timeoutMs}ms` : err.message,
+      error:
+        err.name === 'AbortError'
+          ? `Ollama health probe timed out after ${timeoutMs}ms`
+          : err.message,
     };
   } finally {
     cleanup();
@@ -193,19 +265,121 @@ const discoverOllama = async (timeoutMs = 2500, externalSignal) => {
 };
 
 /**
- * Quick boolean health check for local Ollama availability.
+ * Resolves the active AI provider mode (`ollama` | `cloud` | `demo`)
+ * according to `LLM_PROVIDER` (`auto` | `ollama` | `cloud`) and runtime environment.
  */
+const resolveAiProvider = async ({ requestedModel, timeoutMs = 1500, signal } = {}) => {
+  const configuredProvider = getConfiguredProviderMode();
+  const isVercel = Boolean(process.env.VERCEL);
+  const cloud = getCloudInfo(requestedModel);
+
+  // Only probe Ollama when running locally and provider is 'auto' or 'ollama'
+  const shouldProbeOllama = !isVercel && configuredProvider !== 'cloud';
+  const ollama = shouldProbeOllama
+    ? await discoverOllama(timeoutMs, signal)
+    : {
+        connected: false,
+        baseUrl: getOllamaNativeBaseUrl(),
+        configuredModel: getConfiguredModel(),
+        fallbackModel: getFallbackModel(),
+        models: [],
+        latencyMs: null,
+        error: isVercel ? 'Skipped on Vercel serverless runtime.' : 'Disabled by LLM_PROVIDER=cloud.',
+      };
+
+  // 1. Explicit Ollama mode
+  if (configuredProvider === 'ollama') {
+    if (ollama.connected) {
+      const discoveredFirst = ollama.models[0]?.name;
+      return {
+        mode: 'ollama',
+        providerLabel: 'Local Ollama',
+        activeModel: sanitizeModelName(requestedModel) || discoveredFirst || ollama.configuredModel,
+        configuredProvider,
+        isVercel,
+        ollama,
+        cloud,
+      };
+    }
+    return {
+      mode: 'demo',
+      providerLabel: 'Demo Simulator',
+      activeModel: 'demo-simulator',
+      configuredProvider,
+      isVercel,
+      ollama,
+      cloud,
+    };
+  }
+
+  // 2. Explicit Cloud mode
+  if (configuredProvider === 'cloud') {
+    if (cloud.configured) {
+      return {
+        mode: 'cloud',
+        providerLabel: cloud.providerLabel,
+        activeModel: cloud.model,
+        configuredProvider,
+        isVercel,
+        ollama,
+        cloud,
+      };
+    }
+    return {
+      mode: 'demo',
+      providerLabel: 'Demo Simulator',
+      activeModel: 'demo-simulator',
+      configuredProvider,
+      isVercel,
+      ollama,
+      cloud,
+    };
+  }
+
+  // 3. Auto mode: Local Ollama (when local & reachable) -> Cloud LLM (when key set) -> Demo fallback
+  if (!isVercel && ollama.connected) {
+    const discoveredFirst = ollama.models[0]?.name;
+    return {
+      mode: 'ollama',
+      providerLabel: 'Local Ollama',
+      activeModel: sanitizeModelName(requestedModel) || discoveredFirst || ollama.configuredModel,
+      configuredProvider,
+      isVercel,
+      ollama,
+      cloud,
+    };
+  }
+
+  if (cloud.configured) {
+    return {
+      mode: 'cloud',
+      providerLabel: cloud.providerLabel,
+      activeModel: cloud.model,
+      configuredProvider,
+      isVercel,
+      ollama,
+      cloud,
+    };
+  }
+
+  return {
+    mode: 'demo',
+    providerLabel: 'Demo Simulator',
+    activeModel: 'demo-simulator',
+    configuredProvider,
+    isVercel,
+    ollama,
+    cloud,
+  };
+};
+
 const checkLLMHealth = async (signal) => {
-  const discovery = await discoverOllama(2500, signal);
-  return discovery.connected;
+  const resolved = await resolveAiProvider({ signal });
+  return resolved.mode === 'ollama' || resolved.mode === 'cloud';
 };
 
 // ─── JSON Extraction Helper ───────────────────────────────────────────────────
 
-/**
- * Extracts the first balanced top-level JSON object from an LLM text response,
- * stripping optional markdown code fences.
- */
 const extractJSON = (text) => {
   if (!text || typeof text !== 'string') return null;
 
@@ -214,7 +388,6 @@ const extractJSON = (text) => {
     .replace(/```\s*/g, '')
     .trim();
 
-  // Direct parse first
   try {
     const direct = JSON.parse(cleaned);
     if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
@@ -265,22 +438,24 @@ const extractJSON = (text) => {
   return null;
 };
 
-// ─── Non-Streaming Completion (with Model Failover & Abort) ───────────────────
+// ─── Non-Streaming Completion (Dual-Mode + Failover + Abort) ──────────────────
 
 const generateCompletion = async ({
   systemPrompt,
   userPrompt,
   model,
+  provider = 'ollama',
   maxTokens = 512,
   temperature = 0.1,
+  jsonMode = false,
   signal,
 }) => {
   if (signal && signal.aborted) {
     throw createAbortError(signal.reason);
   }
 
-  const ai = getClient();
-  const candidates = getModelChain(model);
+  const ai = getClient(provider);
+  const candidates = getModelChain(model, provider);
   let lastError = null;
 
   for (let i = 0; i < candidates.length; i += 1) {
@@ -289,17 +464,23 @@ const generateCompletion = async ({
       throw createAbortError(signal.reason);
     }
 
+    const requestBody = {
+      model: chosenModel,
+      temperature,
+      max_tokens: maxTokens,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    };
+
+    if (jsonMode && provider === 'cloud') {
+      requestBody.response_format = { type: 'json_object' };
+    }
+
     try {
       const response = await ai.chat.completions.create(
-        {
-          model: chosenModel,
-          temperature,
-          max_tokens: maxTokens,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        },
+        requestBody,
         signal ? { signal } : undefined
       );
 
@@ -309,16 +490,35 @@ const generateCompletion = async ({
       if (isAbortError(err, signal)) {
         throw createAbortError(signal?.reason || err.message);
       }
-      lastError = err;
+
+      // If a cloud OpenAI-compatible proxy rejects `response_format`, retry once without it
+      if (requestBody.response_format && err.status === 400) {
+        try {
+          delete requestBody.response_format;
+          const retryRes = await ai.chat.completions.create(
+            requestBody,
+            signal ? { signal } : undefined
+          );
+          return { text: retryRes.choices?.[0]?.message?.content || '', modelUsed: chosenModel };
+        } catch (retryErr) {
+          if (isAbortError(retryErr, signal)) {
+            throw createAbortError(signal?.reason || retryErr.message);
+          }
+          lastError = retryErr;
+        }
+      } else {
+        lastError = err;
+      }
+
       if (i < candidates.length - 1) {
         console.warn(
-          `[LocalAiService] Model '${chosenModel}' failed (${err.message}); falling back to '${candidates[i + 1]}'.`
+          `[AiService] Model '${chosenModel}' failed (${lastError.message}); falling back to '${candidates[i + 1]}'.`
         );
       }
     }
   }
 
-  throw lastError || new Error('All configured Ollama models failed.');
+  throw lastError || new Error(`All configured ${provider} models failed.`);
 };
 
 // ─── Zod-Validated Structured JSON + Single Targeted Repair Retry ─────────────
@@ -328,6 +528,7 @@ const repairJSONWithModel = async ({
   validationErrors,
   schemaHint,
   model,
+  provider = 'ollama',
   maxTokens,
   signal,
 }) => {
@@ -350,22 +551,21 @@ Return ONLY the corrected JSON object.`;
     systemPrompt: repairSystemPrompt,
     userPrompt: repairUserPrompt,
     model,
+    provider,
     maxTokens,
     temperature: 0.0,
+    jsonMode: provider === 'cloud',
     signal,
   });
 };
 
-/**
- * Generates JSON from Ollama, validates against a Zod schema, and executes at most
- * one targeted JSON-repair retry if parsing or validation fails.
- */
 const generateStructuredJSON = async ({
   systemPrompt,
   userPrompt,
   schema,
   schemaHint,
   model,
+  provider = 'ollama',
   maxTokens = 512,
   temperature = 0.1,
   signal,
@@ -374,8 +574,10 @@ const generateStructuredJSON = async ({
     systemPrompt,
     userPrompt,
     model,
+    provider,
     maxTokens,
     temperature,
+    jsonMode: provider === 'cloud',
     signal,
   });
 
@@ -394,13 +596,16 @@ const generateStructuredJSON = async ({
     ? firstCheck.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ')
     : 'Response did not contain a parseable JSON object.';
 
-  console.warn(`[LocalAiService] Structured JSON validation failed (${issueSummary}); running single targeted repair retry.`);
+  console.warn(
+    `[AiService] Structured JSON validation failed (${issueSummary}); running single targeted repair retry.`
+  );
 
   const repairedResp = await repairJSONWithModel({
     invalidText: initial.text,
     validationErrors: issueSummary,
     schemaHint,
     model: initial.modelUsed,
+    provider,
     maxTokens,
     signal,
   });
@@ -423,16 +628,13 @@ const generateStructuredJSON = async ({
   throw new Error(`Structured JSON validation failed after repair retry: ${retryIssues}`);
 };
 
-// ─── Streaming Completion (Delta-Only, Model Failover & Abort) ────────────────
+// ─── Streaming Completion (Delta-Only, Dual-Mode, Failover & Abort) ───────────
 
-/**
- * Streams completion tokens from Ollama.
- * Emits incremental token deltas ONLY via `onDelta(delta)` (never O(n^2) accumulated strings).
- */
 const streamCompletion = async ({
   systemPrompt,
   userPrompt,
   model,
+  provider = 'ollama',
   maxTokens = 1024,
   temperature = 0.2,
   onDelta,
@@ -442,8 +644,8 @@ const streamCompletion = async ({
     throw createAbortError(signal.reason);
   }
 
-  const ai = getClient();
-  const candidates = getModelChain(model);
+  const ai = getClient(provider);
+  const candidates = getModelChain(model, provider);
   let lastError = null;
 
   for (let i = 0; i < candidates.length; i += 1) {
@@ -492,10 +694,9 @@ const streamCompletion = async ({
         throw createAbortError(signal?.reason || err.message);
       }
       lastError = err;
-      // Only fall back to secondary model if we haven't already streamed partial tokens
       if (!emittedAny && i < candidates.length - 1) {
         console.warn(
-          `[LocalAiService] Stream model '${chosenModel}' failed (${err.message}); falling back to '${candidates[i + 1]}'.`
+          `[AiService] Stream model '${chosenModel}' failed (${err.message}); falling back to '${candidates[i + 1]}'.`
         );
         continue;
       }
@@ -503,20 +704,29 @@ const streamCompletion = async ({
     }
   }
 
-  throw lastError || new Error('All configured Ollama streaming models failed.');
+  throw lastError || new Error(`All configured ${provider} streaming models failed.`);
 };
 
 module.exports = {
   DEFAULT_OLLAMA_BASE_URL,
   DEFAULT_OLLAMA_MODEL,
   DEFAULT_OLLAMA_FALLBACK_MODEL,
+  DEFAULT_CLOUD_BASE_URL,
+  DEFAULT_CLOUD_MODEL,
   getClient,
+  getConfiguredProviderMode,
   getOllamaOpenAIBaseUrl,
   getOllamaNativeBaseUrl,
+  getCloudApiBaseUrl,
+  getCloudModel,
+  getCloudInfo,
+  hasCloudApiKey,
+  inferCloudProviderLabel,
   getConfiguredModel,
   getFallbackModel,
   getModelChain,
   discoverOllama,
+  resolveAiProvider,
   checkLLMHealth,
   generateCompletion,
   generateStructuredJSON,

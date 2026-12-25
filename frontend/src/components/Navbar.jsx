@@ -12,7 +12,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { Sun, Moon, Search, Menu, X, Cpu, Database } from "lucide-react";
+import { Sun, Moon, Search, Menu, X, Cpu, Cloud, Sparkles, Database } from "lucide-react";
 import ResilifyLogo from "./ResilifyLogo";
 import { useAppStore } from "../store/useAppStore";
 
@@ -45,6 +45,7 @@ function QuietHealthDot() {
   const selectedModel = useAppStore((s) => s.selectedModel);
   const [tooltipOpen, setTooltipOpen] = useState(false);
 
+  const runtime = systemHealth?.runtime || {};
   const ollama = systemHealth?.ollama || {};
   const mongo = systemHealth?.mongodb || {};
   const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
@@ -61,6 +62,21 @@ function QuietHealthDot() {
     dotClass = "bg-status-error/85";
     statusLabel = "Offline";
   }
+
+  const ProviderIcon =
+    runtime.mode === "cloud" ? Cloud : runtime.mode === "ollama" ? Cpu : Sparkles;
+
+  const providerValue =
+    runtime.mode === "ollama"
+      ? `${runtime.providerLabel || "Local Ollama"} (${modelCount || 1})`
+      : runtime.mode === "cloud"
+      ? runtime.providerLabel || "Cloud LLM"
+      : runtime.mode === "demo"
+      ? "Demo Mode"
+      : "Checking…";
+
+  const activeModelDisplay =
+    runtime.mode === "demo" ? "demo-simulator" : selectedModel || runtime.activeModel;
 
   return (
     <div
@@ -90,7 +106,7 @@ function QuietHealthDot() {
         >
           <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-subtle">
             <span className="text-[11px] font-medium uppercase tracking-wider text-ink-secondary">
-              Local Runtime
+              AI Runtime
             </span>
             <span
               className={`text-[11px] font-medium ${
@@ -108,13 +124,17 @@ function QuietHealthDot() {
           <div className="space-y-2 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-                <Cpu className="w-3.5 h-3.5 text-accent-secondary" />
-                Ollama
+                <ProviderIcon className="w-3.5 h-3.5 text-accent-secondary" />
+                Provider
               </span>
-              <span className={ollama.connected ? "text-ink-primary font-medium" : "text-ink-secondary"}>
-                {ollama.connected
-                  ? `${modelCount} model${modelCount === 1 ? "" : "s"}`
-                  : "Offline · Demo ready"}
+              <span
+                className={
+                  runtime.mode === "ollama" || runtime.mode === "cloud"
+                    ? "text-ink-primary font-medium truncate max-w-[140px]"
+                    : "text-ink-secondary"
+                }
+              >
+                {providerValue}
               </span>
             </div>
 
@@ -132,12 +152,14 @@ function QuietHealthDot() {
               </span>
             </div>
 
-            {selectedModel && (
+            {activeModelDisplay && (
               <div className="pt-2 mt-1 border-t border-subtle">
                 <p className="text-[10px] uppercase tracking-wider text-ink-secondary mb-0.5">
                   Active Model
                 </p>
-                <p className="font-mono text-[11px] text-ink-primary truncate">{selectedModel}</p>
+                <p className="font-mono text-[11px] text-ink-primary truncate">
+                  {activeModelDisplay}
+                </p>
               </div>
             )}
           </div>

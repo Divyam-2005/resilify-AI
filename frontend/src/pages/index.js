@@ -53,6 +53,7 @@ export default function OverviewPage() {
   const activePipelineRunning = useAppStore((s) => s.activePipelineRunning);
   const openCommandPalette = useAppStore((s) => s.openCommandPalette);
 
+  const runtime = systemHealth?.runtime || {};
   const ollama = systemHealth?.ollama || {};
   const mongo = systemHealth?.mongodb || {};
   const modelCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
@@ -191,11 +192,15 @@ export default function OverviewPage() {
 
               <div className="inline-flex items-center gap-2">
                 <Cpu className="w-3.5 h-3.5 text-accent-secondary" strokeWidth={1.75} />
-                <span className="text-ink-secondary">Ollama</span>
+                <span className="text-ink-secondary">
+                  {runtime.mode === "cloud" ? "Cloud AI" : "AI Runtime"}
+                </span>
                 <span className="font-mono text-ink-primary">
-                  {ollama.connected
-                    ? `${modelCount} model${modelCount === 1 ? "" : "s"}`
-                    : "offline (demo ready)"}
+                  {runtime.mode === "ollama"
+                    ? `Local Ollama (${modelCount || 1} model${modelCount === 1 ? "" : "s"})`
+                    : runtime.mode === "cloud"
+                    ? runtime.providerLabel || "Cloud LLM"
+                    : "Demo Mode ready"}
                 </span>
               </div>
 

@@ -14,6 +14,7 @@ import {
   X,
   ChevronRight,
   Cpu,
+  Cloud,
   Sparkles,
   ShieldAlert,
   Database,
@@ -100,15 +101,20 @@ export default function PipelineStepper({
 
         {llmCheck?.status === "done" ? (
           <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-ink-secondary">
-            {demoMode || llmCheck.demoMode ? (
+            {demoMode || llmCheck.demoMode || llmCheck.mode === "demo" ? (
               <>
                 <Sparkles className="w-3 h-3 text-accent-primary" />
                 Demo Simulator
               </>
+            ) : llmCheck.mode === "cloud" ? (
+              <>
+                <Cloud className="w-3 h-3 text-accent-secondary" />
+                {llmCheck.providerLabel || "Cloud LLM"}
+              </>
             ) : llmCheck.online ? (
               <>
                 <Cpu className="w-3 h-3 text-accent-primary" />
-                Ollama Online
+                {llmCheck.providerLabel || "Local Ollama"}
               </>
             ) : (
               <>

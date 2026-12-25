@@ -1,0 +1,26 @@
+{
+  "name": "Resilify AI — Self-Healing SRE",
+  "short_name": "Resilify AI",
+  "description": "Self-healing incident recovery powered by local Ollama or cloud LLMs with real-time SSE streaming and isolated sandbox verification.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07090F",
+  "theme_color": "#07090F",
+  "categories": ["developer tools", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/resilify-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
