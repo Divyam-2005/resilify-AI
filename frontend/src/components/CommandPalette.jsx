@@ -127,11 +127,11 @@ export default function CommandPalette() {
       {
         id: "nav-sandbox",
         group: "Navigation",
-        label: "Sandbox Verification",
+        label: "Sandbox Studio",
         subtitle: "Open isolated allowlisted patch verifier",
         icon: FlaskConical,
-        keywords: "sandbox verify test patch check",
-        action: () => router.push("/console?view=sandbox"),
+        keywords: "sandbox verify test patch check studio",
+        action: () => router.push("/sandbox"),
       },
       {
         id: "nav-telemetry",

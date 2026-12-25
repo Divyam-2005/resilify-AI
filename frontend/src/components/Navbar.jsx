@@ -21,7 +21,7 @@ export const NAV_ITEMS = [
   {
     label: "Console",
     href: "/console",
-    match: (r) => r.pathname === "/console" && r.query?.view !== "sandbox",
+    match: (r) => r.pathname === "/console",
   },
   {
     label: "Incidents",
@@ -30,8 +30,8 @@ export const NAV_ITEMS = [
   },
   {
     label: "Sandbox",
-    href: "/console?view=sandbox",
-    match: (r) => r.pathname === "/console" && r.query?.view === "sandbox",
+    href: "/sandbox",
+    match: (r) => r.pathname === "/sandbox",
   },
   {
     label: "Telemetry",

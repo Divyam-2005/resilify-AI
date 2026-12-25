@@ -52,10 +52,23 @@
 
   --shadow-color: rgba(2, 5, 12, 0.62);
   --code-bg: #0A0E17;
-  --diff-add-bg: rgba(94, 196, 182, 0.13);
+  --diff-add-bg: rgba(94, 196, 182, 0.12);
+  --diff-add-gutter: rgba(94, 196, 182, 0.20);
   --diff-add-border: #5EC4B6;
-  --diff-del-bg: rgba(224, 134, 134, 0.13);
+  --diff-del-bg: rgba(224, 134, 134, 0.12);
+  --diff-del-gutter: rgba(224, 134, 134, 0.20);
   --diff-del-border: #E08686;
+
+  /* Dual-theme PrismJS syntax tokens (Dark — low-glare mist-indigo & eucalyptus) */
+  --prism-comment: #64748B;
+  --prism-punctuation: #8B9BB4;
+  --prism-keyword: #9BB0F0;
+  --prism-string: #7CD4C4;
+  --prism-function: #CAD8FA;
+  --prism-number: #E2B77E;
+  --prism-operator: #94A3B8;
+  --prism-class: #8CCFD9;
+  --prism-property: #B9C8E8;
 }
 
 [data-theme="light"] {
@@ -101,10 +114,23 @@
 
   --shadow-color: rgba(15, 23, 42, 0.09);
   --code-bg: #E8EEF5;
-  --diff-add-bg: rgba(31, 125, 110, 0.11);
+  --diff-add-bg: rgba(31, 125, 110, 0.10);
+  --diff-add-gutter: rgba(31, 125, 110, 0.18);
   --diff-add-border: #1F7D6E;
-  --diff-del-bg: rgba(194, 89, 89, 0.10);
+  --diff-del-bg: rgba(194, 89, 89, 0.09);
+  --diff-del-gutter: rgba(194, 89, 89, 0.17);
   --diff-del-border: #C25959;
+
+  /* Dual-theme PrismJS syntax tokens (Light — WCAG AA deep mineral indigo & eucalyptus) */
+  --prism-comment: #64748B;
+  --prism-punctuation: #526075;
+  --prism-keyword: #3B52A8;
+  --prism-string: #176B5D;
+  --prism-function: #263E85;
+  --prism-number: #96601E;
+  --prism-operator: #475569;
+  --prism-class: #1B6478;
+  --prism-property: #2D457A;
 }
 
 * {
@@ -191,6 +217,55 @@ h1, h2, h3, h4, .font-display {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: 0.82rem;
   line-height: 1.65;
+}
+
+/* ---- Dual-Theme PrismJS Syntax Highlighting ---- */
+.prism-code .token.comment,
+.prism-code .token.prolog,
+.prism-code .token.doctype,
+.prism-code .token.cdata {
+  color: var(--prism-comment);
+  font-style: italic;
+}
+.prism-code .token.punctuation {
+  color: var(--prism-punctuation);
+}
+.prism-code .token.keyword,
+.prism-code .token.atrule,
+.prism-code .token.important {
+  color: var(--prism-keyword);
+}
+.prism-code .token.string,
+.prism-code .token.char,
+.prism-code .token.attr-value,
+.prism-code .token.template-string,
+.prism-code .token.regex {
+  color: var(--prism-string);
+}
+.prism-code .token.function,
+.prism-code .token.method {
+  color: var(--prism-function);
+}
+.prism-code .token.number,
+.prism-code .token.boolean,
+.prism-code .token.constant,
+.prism-code .token.symbol {
+  color: var(--prism-number);
+}
+.prism-code .token.operator,
+.prism-code .token.entity,
+.prism-code .token.url {
+  color: var(--prism-operator);
+}
+.prism-code .token.class-name,
+.prism-code .token.builtin,
+.prism-code .token.tag {
+  color: var(--prism-class);
+}
+.prism-code .token.property,
+.prism-code .token.attr-name,
+.prism-code .token.parameter {
+  color: var(--prism-property);
 }
 
 /* ---- Severity Badge Colors (Dual Theme) ---- */

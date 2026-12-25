@@ -196,6 +196,9 @@ export const useAppStore = create((set, get) => ({
   activePipelineRunning: false,
   setActivePipelineRunning: (running) => set({ activePipelineRunning: Boolean(running) }),
 
+  lastIncident: null,
+  setLastIncident: (incident) => set({ lastIncident: incident || null }),
+
   // ─── Auth Session (Safely Hydrated) ───────────────────────────────────────
   user: null,
   token: null,
