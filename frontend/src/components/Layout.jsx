@@ -44,7 +44,7 @@ export default function Layout({ children }) {
   const handleToggleMobile = useCallback(() => setMobileOpen((v) => !v), []);
 
   return (
-    <div className="min-h-screen flex flex-col bg-canvas text-ink-primary transition-colors duration-200">
+    <div className="min-h-screen flex flex-col bg-canvas text-ink-primary overflow-x-clip transition-colors duration-200">
       <Navbar
         mobileOpen={mobileOpen}
         onToggleMobile={handleToggleMobile}

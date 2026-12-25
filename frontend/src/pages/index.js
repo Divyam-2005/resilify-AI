@@ -102,10 +102,10 @@ export default function OverviewPage() {
           </div>
 
           {/* Lower-Arc Anchored Actions */}
-          <div className="absolute bottom-14 sm:bottom-16 left-0 right-0 z-10 flex flex-wrap items-center justify-center gap-3 px-5">
+          <div className="absolute bottom-10 sm:bottom-16 left-0 right-0 z-10 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 px-4">
             <Link
               href="/console"
-              className="btn-contrast inline-flex items-center justify-center gap-2 h-11 px-6 text-[14px]"
+              className="btn-contrast inline-flex items-center justify-center gap-2 h-10 sm:h-11 px-5 sm:px-6 text-[13px] sm:text-[14px] whitespace-nowrap"
             >
               Launch Console
               <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
@@ -113,7 +113,7 @@ export default function OverviewPage() {
             <a
               href="#pipeline"
               onClick={handleExplorePipeline}
-              className="btn-glass inline-flex items-center justify-center h-11 px-6 text-[14px]"
+              className="btn-glass inline-flex items-center justify-center h-10 sm:h-11 px-5 sm:px-6 text-[13px] sm:text-[14px] whitespace-nowrap"
             >
               Explore Pipeline
             </a>

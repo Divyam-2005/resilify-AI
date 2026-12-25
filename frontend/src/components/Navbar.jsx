@@ -198,21 +198,24 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
         useTransparent ? "bg-transparent border-b border-transparent" : "glass-nav"
       }`}
     >
-      <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-        {/* Left Zone: Brand + Quiet Health Dot + Borderless Links */}
-        <div className="flex items-center gap-7 lg:gap-10 min-w-0">
-          <div className="flex items-center gap-1.5 flex-shrink-0">
+      <div className="max-w-7xl mx-auto px-4 sm:px-5 xl:px-8 h-16 flex items-center justify-between gap-2 lg:gap-3">
+        {/* Left Zone: Brand + Quiet Health Dot + Borderless Desktop Nav Links */}
+        <div className="flex items-center gap-4 xl:gap-8 min-w-0 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <Link
               href="/"
-              className="flex items-center rounded-md focus-visible:ring-2 focus-visible:ring-accent-secondary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+              className="flex items-center whitespace-nowrap rounded-md focus-visible:ring-2 focus-visible:ring-accent-secondary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
               aria-label="Resilify AI home"
             >
-              <ResilifyLogo size={26} showWordmark isActive={activePipelineRunning} />
+              <ResilifyLogo size={25} showWordmark isActive={activePipelineRunning} />
             </Link>
             <QuietHealthDot />
           </div>
 
-          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-6">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-3.5 xl:gap-6 shrink-0"
+          >
             {NAV_ITEMS.map((item) => {
               const active = item.match(router);
               return (
@@ -220,7 +223,7 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
                   key={item.label}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`relative py-1 text-[14px] tracking-[-0.01em] transition-opacity duration-200 ${
+                  className={`relative py-1 text-[13px] xl:text-[14px] tracking-[-0.01em] whitespace-nowrap shrink-0 transition-opacity duration-200 ${
                     active
                       ? "text-ink-primary opacity-100 font-medium"
                       : "text-ink-primary opacity-70 hover:opacity-100 font-normal"
@@ -239,9 +242,9 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
           </nav>
         </div>
 
-        {/* Right Zone: Local/Cloud Switch + Borderless Icons + Glass & Contrast Pills */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-          <div className="hidden md:flex items-center mr-0.5">
+        {/* Right Zone: Tiered Controls (xl: full | lg: no Ingest Log | sm: compact | <sm: icons+menu) */}
+        <div className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 shrink-0">
+          <div className="hidden sm:flex items-center shrink-0">
             <AiModeSwitch />
           </div>
 
@@ -250,9 +253,9 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
             onClick={openCommandPalette}
             aria-label="Open command palette"
             title="Search & Commands (⌘K)"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full shrink-0 text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
-            <Search className="w-[17px] h-[17px]" strokeWidth={1.75} />
+            <Search className="w-[16px] h-[16px]" strokeWidth={1.75} />
           </button>
 
           <button
@@ -260,25 +263,27 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
             onClick={toggleTheme}
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full shrink-0 text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
             {theme === "dark" ? (
-              <Sun className="w-[17px] h-[17px]" strokeWidth={1.75} />
+              <Sun className="w-[16px] h-[16px]" strokeWidth={1.75} />
             ) : (
-              <Moon className="w-[17px] h-[17px]" strokeWidth={1.75} />
+              <Moon className="w-[16px] h-[16px]" strokeWidth={1.75} />
             )}
           </button>
 
+          {/* Secondary pill visible only at >= 1280px (xl+) so 1024-1279px stays spacious */}
           <Link
             href="/console?action=ingest"
-            className="hidden lg:inline-flex items-center justify-center h-9 px-4 text-[13px] btn-glass whitespace-nowrap ml-1"
+            className="hidden xl:inline-flex items-center justify-center h-9 px-4 text-[13px] btn-glass whitespace-nowrap shrink-0 ml-0.5"
           >
             Ingest Log
           </Link>
 
+          {/* Primary contrast pill visible at >= 640px (sm+); moved into MobileDrawer < 640px */}
           <Link
             href="/console"
-            className="hidden sm:inline-flex items-center justify-center h-9 px-4 text-[13px] btn-contrast whitespace-nowrap"
+            className="hidden sm:inline-flex items-center justify-center h-8 xl:h-9 px-3 sm:px-3.5 xl:px-4 text-[12px] xl:text-[13px] btn-contrast whitespace-nowrap shrink-0"
           >
             Launch Console
           </Link>
@@ -290,7 +295,7 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
             aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileOpen}
             aria-controls="resilify-mobile-drawer"
-            className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/80 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
+            className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-full shrink-0 text-ink-primary/80 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>

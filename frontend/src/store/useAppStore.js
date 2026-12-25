@@ -137,7 +137,8 @@ export const useAppStore = create((set, get) => ({
   cloudKeyVerified: false,
   cloudPopoverOpen: false,
   localNoticeOpen: false,
-  modeRipple: null,
+  modeRipples: [],
+  modePulseNonce: 0,
 
   initAiMode: () => {
     const storedMode = readSession(SESSION_AI_MODE_KEY, "");
@@ -165,57 +166,56 @@ export const useAppStore = create((set, get) => ({
     const resolved = nextMode === "cloud" ? "cloud" : "local";
     const prev = get().aiMode;
 
-    const commitMode = () => {
-      applyAiModeToDom(resolved);
-      writeSession(SESSION_AI_MODE_KEY, resolved);
-      set((state) => {
-        const nextModel =
-          resolved === "cloud"
-            ? state.cloudModel || state.systemHealth?.cloud?.model || "llama-3.3-70b-versatile"
-            : state.systemHealth?.ollama?.models?.[0]?.name ||
-              state.systemHealth?.ollama?.configuredModel ||
-              state.selectedModel;
-        return {
-          aiMode: resolved,
-          aiModeUserChosen: true,
-          selectedModel: nextModel || state.selectedModel,
-        };
-      });
-    };
+    applyAiModeToDom(resolved);
+    writeSession(SESSION_AI_MODE_KEY, resolved);
 
     const reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    if (prev !== resolved && !reducedMotion && rippleOrigin && typeof window !== "undefined") {
-      const rippleId = `ripple_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      set({
-        modeRipple: {
-          id: rippleId,
-          x: rippleOrigin.x,
-          y: rippleOrigin.y,
-          targetMode: resolved,
-        },
-      });
+    const shouldRipple = prev !== resolved && !reducedMotion && typeof window !== "undefined";
+    const fallbackOrigin =
+      typeof window !== "undefined"
+        ? { x: Math.round(window.innerWidth * 0.65), y: 32 }
+        : { x: 640, y: 32 };
+    const origin = rippleOrigin || fallbackOrigin;
 
-      if (typeof document !== "undefined" && typeof document.startViewTransition === "function") {
-        try {
-          document.startViewTransition(() => {
-            commitMode();
-          });
-          return;
-        } catch {
-          // fall through to direct commit + CSS overlay ripple
-        }
-      }
-    }
+    set((state) => {
+      const nextModel =
+        resolved === "cloud"
+          ? state.cloudModel || state.systemHealth?.cloud?.model || "llama-3.3-70b-versatile"
+          : state.systemHealth?.ollama?.models?.[0]?.name ||
+            state.systemHealth?.ollama?.configuredModel ||
+            state.selectedModel;
 
-    commitMode();
+      const nextRipples = shouldRipple
+        ? [
+            ...state.modeRipples.slice(-2),
+            {
+              id: `ripple_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              x: origin.x,
+              y: origin.y,
+              targetMode: resolved,
+              theme: state.theme,
+            },
+          ]
+        : state.modeRipples;
+
+      return {
+        aiMode: resolved,
+        aiModeUserChosen: true,
+        selectedModel: nextModel || state.selectedModel,
+        modeRipples: nextRipples,
+        modePulseNonce: prev !== resolved ? state.modePulseNonce + 1 : state.modePulseNonce,
+      };
+    });
   },
 
   clearModeRipple: (id) =>
-    set((state) => (state.modeRipple?.id === id ? { modeRipple: null } : state)),
+    set((state) => ({
+      modeRipples: state.modeRipples.filter((r) => r.id !== id),
+    })),
 
   setCloudCredentials: ({ preset, model, apiKey, verified = true }) => {
     const validPreset = CLOUD_PRESETS.some((p) => p.id === preset) ? preset : "groq";

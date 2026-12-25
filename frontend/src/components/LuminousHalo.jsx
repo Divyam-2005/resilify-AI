@@ -38,6 +38,7 @@ uniform vec2 uMouse;           // Aspect-corrected centered coords
 uniform float uMouseActive;    // 0.0 -> 1.0 pointer engagement
 uniform float uRipple;         // Touch ripple phase (0..1)
 uniform float uRippleStrength; // Touch ripple decay (0..1)
+uniform vec2 uModePulse;       // x: mode-switch shockwave phase, y: impulse strength (0..1)
 uniform float uVariant;        // 0.0 = hero, 1.0 = orb
 uniform vec4 uMode;            // x: energy, y: flowSpeed, z: cyanBias, w: verifiedGlow
 
@@ -84,6 +85,11 @@ void main() {
   float rippleBand = exp(-abs(len - R) * 16.0);
   float rippleOffset = sin(angle * 5.0 - uRipple * 10.0) * 0.009 * uRippleStrength * rippleBand;
 
+  // 1-shot AI mode toggle swell + echo pulse synced with viewport shockwave
+  float pulseWave = uModePulse.x;
+  float pulseAmp = uModePulse.y;
+  float modeSwell = sin(clamp(pulseWave, 0.0, 1.0) * 3.14159265) * mix(0.017, 0.028, uVariant) * pulseAmp;
+
   // Fluid cursor magnetism: pull nearest arc smoothly toward pointer & boost specular crest
   float mouseLen = length(uMouse);
   vec2 mouseDir = uMouse / max(mouseLen, 0.0001);
@@ -96,8 +102,12 @@ void main() {
     uMouseActive *
     (0.45 + 0.55 * mouseNearRing);
 
-  float rEff = R + breathe + rippleOffset + magneticPull;
+  float rEff = R + breathe + rippleOffset + modeSwell + magneticPull;
   float d = len - rEff;
+
+  // Concentric echo ring radiating briefly outward from the halo during mode toggle
+  float echoDist = len - (R + pulseWave * mix(0.11, 0.15, uVariant));
+  float modeEcho = exp(-abs(echoDist) * mix(46.0, 28.0, uVariant)) * pulseAmp * 0.55;
 
   // Local specular sheen focused along magnetized arc
   float specular =
@@ -138,9 +148,9 @@ void main() {
 
   vec3 darkAura = mix(darkColorA, darkColorB, spectralMix);
   vec3 darkBloom =
-    darkAura * (outerMist * 0.25 + velvetAura * 0.48 + rippleGlow) +
-    mix(darkAura, pearlCore, 0.54) * innerRim * (0.48 + specular * 0.32 + uMode.w * 0.14) +
-    pearlCore * filament * (0.90 + specular * 0.65) +
+    darkAura * (outerMist * (0.25 + pulseAmp * 0.16) + velvetAura * (0.48 + pulseAmp * 0.26) + rippleGlow + modeEcho) +
+    mix(darkAura, pearlCore, 0.54) * innerRim * (0.48 + specular * 0.32 + uMode.w * 0.14 + pulseAmp * 0.34) +
+    pearlCore * filament * (0.90 + specular * 0.65 + pulseAmp * 0.38) +
     darkAura * cursorAmbient * 0.075;
 
   // Soft filmic shoulder keeps pearl core luminous without harsh digital clipping
@@ -167,9 +177,9 @@ void main() {
   // Controlled outer atmospheric depth (center interior kept airy for >= 7:1 contrast)
   lightCol = mix(lightCol, lightAura, clamp(outerMist * 0.17, 0.0, 0.22));
   // Velvety mineral refraction band
-  lightCol = mix(lightCol, lightAura, clamp(velvetAura * 0.36 + rippleGlow * 0.32, 0.0, 0.46));
+  lightCol = mix(lightCol, lightAura, clamp(velvetAura * (0.36 + pulseAmp * 0.18) + rippleGlow * 0.32 + modeEcho * 0.42, 0.0, 0.52));
   // Crisp slate-indigo inner edge + core filament
-  float edgeWeight = clamp(innerRim * 0.42 + filament * (0.72 + specular * 0.22), 0.0, 0.86);
+  float edgeWeight = clamp(innerRim * (0.42 + pulseAmp * 0.18) + filament * (0.72 + specular * 0.22 + pulseAmp * 0.16), 0.0, 0.90);
   lightCol = mix(lightCol, slateEdge, edgeWeight);
   // Subtle optical sheen crest on magnetized arc
   lightCol += vec3(0.08, 0.11, 0.14) * filament * specular;
@@ -208,10 +218,11 @@ function compileShader(gl, type, source) {
 
 function initWebGL2(canvas) {
   const gl = canvas.getContext("webgl2", {
-    alpha: false,
+    alpha: true,
     antialias: true,
     depth: false,
     stencil: false,
+    premultipliedAlpha: true,
     powerPreference: "high-performance",
     preserveDrawingBuffer: false,
   });
@@ -267,6 +278,7 @@ function initWebGL2(canvas) {
     uMouseActive: gl.getUniformLocation(program, "uMouseActive"),
     uRipple: gl.getUniformLocation(program, "uRipple"),
     uRippleStrength: gl.getUniformLocation(program, "uRippleStrength"),
+    uModePulse: gl.getUniformLocation(program, "uModePulse"),
     uVariant: gl.getUniformLocation(program, "uVariant"),
     uMode: gl.getUniformLocation(program, "uMode"),
   };
@@ -294,9 +306,10 @@ function drawCanvas2DFallback(ctx, width, height, state) {
   const cx = width * 0.5;
   const cy = height * (state.variant === "hero" ? 0.485 : 0.5);
   const baseRadius =
-    state.variant === "hero"
+    (state.variant === "hero"
       ? Math.min(height * 0.34, width * 0.405)
-      : Math.min(width, height) * 0.365;
+      : Math.min(width, height) * 0.365) *
+    (1 + Math.sin(Math.min(state.modePulseWave, 1) * Math.PI) * 0.055 * state.modePulseAmp);
 
   const isLight = state.themeMix > 0.5;
   const isCloud = state.aiModeMix > 0.5;
@@ -403,6 +416,7 @@ export default function LuminousHalo({
   const canvasRef = useRef(null);
   const variantRef = useRef(variant);
   const modeRef = useRef(mode);
+  const pendingSizeRef = useRef({ w: 0, h: 0 });
 
   variantRef.current = variant;
   modeRef.current = mode;
@@ -446,22 +460,41 @@ export default function LuminousHalo({
       targetMouseActive: 0,
       ripple: 0,
       rippleStrength: 0,
+      modePulseWave: 0,
+      modePulseAmp: 0,
+      lastPulseNonce: useAppStore.getState().modePulseNonce || 0,
       modeVec: [...(MODE_PARAMS[modeRef.current] || MODE_PARAMS.idle)],
       reducedMotion: Boolean(reducedMotionQuery?.matches),
       isVisible: true,
       variant: variantRef.current,
     };
 
-    // Subscribe to Zustand theme & aiMode changes without causing React re-renders
+    const triggerModeImpulse = () => {
+      if (state.reducedMotion) return;
+      state.modePulseWave = 0;
+      state.modePulseAmp = 1;
+    };
+
+    // Subscribe to Zustand theme, aiMode & pulse nonce without causing React re-renders
     const unsubscribeStore = useAppStore.subscribe((storeState) => {
       state.targetTheme = storeState.theme === "light" ? 1 : 0;
-      state.targetAiMode = storeState.aiMode === "cloud" ? 1 : 0;
+      const nextAi = storeState.aiMode === "cloud" ? 1 : 0;
+      const nonceChanged = storeState.modePulseNonce !== state.lastPulseNonce;
+      if (nextAi !== state.targetAiMode || nonceChanged) {
+        state.targetAiMode = nextAi;
+        state.lastPulseNonce = storeState.modePulseNonce;
+        triggerModeImpulse();
+      }
     });
 
     // Also observe `<html data-theme>` and `<html data-ai-mode>` directly
     const htmlObserver = new MutationObserver(() => {
       state.targetTheme = readDomTheme();
-      state.targetAiMode = readDomAiMode();
+      const domAi = readDomAiMode();
+      if (domAi !== state.targetAiMode) {
+        state.targetAiMode = domAi;
+        triggerModeImpulse();
+      }
     });
     htmlObserver.observe(document.documentElement, {
       attributes: true,
@@ -475,32 +508,27 @@ export default function LuminousHalo({
       reducedMotionQuery.addEventListener("change", onReducedMotionChange);
     }
 
-    // Initialize WebGL2 or fallback to Canvas2D
+    // Initialize WebGL2 once for component lifetime (fallback to Canvas2D)
     const webgl = initWebGL2(canvas);
-    const ctx2d = webgl ? null : canvas.getContext("2d");
+    const ctx2d = webgl ? null : canvas.getContext("2d", { alpha: true });
 
-    let width = 1;
-    let height = 1;
-
-    const resize = () => {
+    // Zero-flicker resize pattern:
+    // ResizeObserver & window.resize ONLY record target dimensions into pendingSizeRef.
+    // Backing buffer mutation (canvas.width / canvas.height) happens ONLY inside rAF
+    // synchronously right before gl.drawArrays / 2D draw so no blank frame is ever painted.
+    const measurePendingSize = () => {
       const rect = container.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const nextW = Math.max(1, Math.round(rect.width * dpr));
-      const nextH = Math.max(1, Math.round(rect.height * dpr));
-      if (nextW !== width || nextH !== height) {
-        width = nextW;
-        height = nextH;
-        canvas.width = width;
-        canvas.height = height;
-        if (webgl) {
-          webgl.gl.viewport(0, 0, width, height);
-        }
-      }
+      const w = Math.max(1, Math.round(rect.width * dpr));
+      const h = Math.max(1, Math.round(rect.height * dpr));
+      pendingSizeRef.current.w = w;
+      pendingSizeRef.current.h = h;
     };
 
-    resize();
-    const resizeObserver = new ResizeObserver(resize);
+    measurePendingSize();
+    const resizeObserver = new ResizeObserver(measurePendingSize);
     resizeObserver.observe(container);
+    window.addEventListener("resize", measurePendingSize, { passive: true });
 
     // Pointer tracking with damped spring target + touch ripple fallback
     const updatePointerFromEvent = (clientX, clientY) => {
@@ -609,16 +637,35 @@ export default function LuminousHalo({
         } else {
           state.rippleStrength = 0;
         }
+
+        if (state.modePulseAmp > 0.003) {
+          state.modePulseWave = Math.min(1.35, state.modePulseWave + dt * 1.55);
+          state.modePulseAmp *= Math.pow(0.055, dt);
+        } else {
+          state.modePulseAmp = 0;
+        }
       } else {
         state.mouseActive = 0;
         state.rippleStrength = 0;
+        state.modePulseAmp = 0;
+      }
+
+      // Synchronously resize backing buffer ONLY inside rAF right before drawing
+      const targetW = pendingSizeRef.current.w || 1;
+      const targetH = pendingSizeRef.current.h || 1;
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        if (webgl) {
+          webgl.gl.viewport(0, 0, targetW, targetH);
+        }
       }
 
       if (webgl) {
         const { gl, program, vao, uniforms } = webgl;
         gl.useProgram(program);
         gl.bindVertexArray(vao);
-        gl.uniform2f(uniforms.uResolution, width, height);
+        gl.uniform2f(uniforms.uResolution, canvas.width, canvas.height);
         gl.uniform1f(uniforms.uTime, state.time);
         gl.uniform1f(uniforms.uThemeMix, state.themeMix);
         gl.uniform1f(uniforms.uAiModeMix, state.aiModeMix);
@@ -626,6 +673,7 @@ export default function LuminousHalo({
         gl.uniform1f(uniforms.uMouseActive, state.mouseActive);
         gl.uniform1f(uniforms.uRipple, state.ripple);
         gl.uniform1f(uniforms.uRippleStrength, state.rippleStrength);
+        gl.uniform2f(uniforms.uModePulse, state.modePulseWave, state.modePulseAmp);
         gl.uniform1f(uniforms.uVariant, state.variant === "orb" ? 1.0 : 0.0);
         gl.uniform4f(
           uniforms.uMode,
@@ -636,7 +684,7 @@ export default function LuminousHalo({
         );
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       } else if (ctx2d) {
-        drawCanvas2DFallback(ctx2d, width, height, state);
+        drawCanvas2DFallback(ctx2d, canvas.width, canvas.height, state);
       }
 
       rafId = window.requestAnimationFrame(renderFrame);
@@ -671,6 +719,7 @@ export default function LuminousHalo({
       unsubscribeStore();
       htmlObserver.disconnect();
       resizeObserver.disconnect();
+      window.removeEventListener("resize", measurePendingSize);
       intersectionObserver.disconnect();
       pointerTarget.removeEventListener("pointermove", onPointerMove);
       pointerTarget.removeEventListener("pointerdown", onPointerDown);
@@ -688,9 +737,14 @@ export default function LuminousHalo({
     <div
       ref={containerRef}
       aria-hidden="true"
+      style={{ transition: "none" }}
       className={`pointer-events-none select-none overflow-hidden ${className}`}
     >
-      <canvas ref={canvasRef} className="block w-full h-full" />
+      <canvas
+        ref={canvasRef}
+        style={{ transition: "none" }}
+        className="block w-full h-full"
+      />
     </div>
   );
 }

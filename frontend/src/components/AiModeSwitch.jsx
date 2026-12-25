@@ -391,15 +391,18 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
   );
 
   return (
-    <div ref={containerRef} className={`relative ${inline ? "w-full space-y-3" : "inline-flex items-center gap-1"}`}>
-      <div className={`flex items-center gap-1.5 ${inline ? "justify-between" : ""}`}>
+    <div
+      ref={containerRef}
+      className={`relative shrink-0 ${inline ? "w-full space-y-3" : "inline-flex items-center gap-1"}`}
+    >
+      <div className={`flex items-center gap-1 shrink-0 ${inline ? "justify-between" : ""}`}>
         {/* Animated Pill Toggle (Local <-> Cloud) */}
         <div
           ref={toggleRef}
           role="group"
           aria-label="AI runtime mode"
           style={{ borderColor: "var(--ai-border-tint)" }}
-          className="relative grid grid-cols-2 items-center p-0.5 rounded-full border bg-surface/80 backdrop-blur-md select-none"
+          className="relative grid grid-cols-2 items-center p-0.5 rounded-full border bg-surface/80 backdrop-blur-md select-none shrink-0"
         >
           {/* Sliding Spring Thumb */}
           <span
@@ -417,12 +420,12 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
             type="button"
             aria-pressed={!isCloud}
             onClick={() => handleSelectMode("local")}
-            className={`relative z-10 inline-flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors ${
+            className={`relative z-10 inline-flex items-center justify-center gap-1 h-7 px-2 xl:px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors ${
               !isCloud ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
             }`}
           >
             <Cpu
-              className="w-3 h-3 flex-shrink-0"
+              className="w-3 h-3 shrink-0"
               style={!isCloud ? { color: "var(--ai-accent)" } : undefined}
             />
             <span>Local</span>
@@ -432,12 +435,12 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
             type="button"
             aria-pressed={isCloud}
             onClick={() => handleSelectMode("cloud")}
-            className={`relative z-10 inline-flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-medium transition-colors ${
+            className={`relative z-10 inline-flex items-center justify-center gap-1 h-7 px-2 xl:px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors ${
               isCloud ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
             }`}
           >
             <Cloud
-              className="w-3 h-3 flex-shrink-0"
+              className="w-3 h-3 shrink-0"
               style={isCloud ? { color: "var(--ai-accent)" } : undefined}
             />
             <span>Cloud</span>
@@ -451,7 +454,7 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
           aria-label="Configure Cloud API key"
           aria-expanded={cloudPopoverOpen}
           title={maskedKey ? `Cloud BYOK active (${maskedKey})` : "Configure session Cloud API key"}
-          className="relative inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
+          className="relative inline-flex items-center justify-center w-7 h-7 xl:w-8 xl:h-8 rounded-full shrink-0 text-ink-primary/70 hover:text-ink-primary hover:bg-ink-primary/[0.06] transition-colors"
         >
           <KeyRound className="w-[15px] h-[15px]" strokeWidth={1.75} />
           {maskedKey && (
