@@ -28,7 +28,7 @@ const SESSION_CLOUD_VERIFIED_KEY = "resilify_cloud_verified";
 const SESSION_CLOUD_MODELS_KEY = "resilify_cloud_models";
 
 export const CLOUD_PRESETS = [
-  { id: "groq", label: "Groq", providerLabel: "Groq Cloud", defaultModel: "llama-3.3-70b-versatile" },
+  { id: "groq", label: "Groq", providerLabel: "Groq Cloud", defaultModel: "openai/gpt-oss-120b" },
   { id: "openai", label: "OpenAI", providerLabel: "OpenAI", defaultModel: "gpt-4o-mini" },
   { id: "openrouter", label: "OpenRouter", providerLabel: "OpenRouter", defaultModel: "meta-llama/llama-3.3-70b-instruct" },
   { id: "gemini", label: "Gemini", providerLabel: "Gemini", defaultModel: "gemini-2.5-flash" },
@@ -256,7 +256,7 @@ export const useAppStore = create((set, get) => ({
   aiMode: "local",
   aiModeUserChosen: false,
   cloudPreset: "groq",
-  cloudModel: "llama-3.3-70b-versatile",
+  cloudModel: "openai/gpt-oss-120b",
   cloudApiKey: "",
   cloudKeyVerified: false,
   cloudModels: [],
@@ -271,7 +271,7 @@ export const useAppStore = create((set, get) => ({
     const storedPreset = readSession(SESSION_CLOUD_PRESET_KEY, "groq");
     const validPreset = CLOUD_PRESETS.some((p) => p.id === storedPreset) ? storedPreset : "groq";
     const presetDefault =
-      CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "llama-3.3-70b-versatile";
+      CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "openai/gpt-oss-120b";
     const storedCloudModel = readSession(SESSION_CLOUD_MODEL_KEY, presetDefault) || presetDefault;
     const storedKey = readSession(SESSION_CLOUD_API_KEY, "");
     const storedVerified = readSession(SESSION_CLOUD_VERIFIED_KEY, "") === "true" && Boolean(storedKey);
@@ -312,7 +312,7 @@ export const useAppStore = create((set, get) => ({
     set((state) => {
       const presetDefault =
         CLOUD_PRESETS.find((p) => p.id === state.cloudPreset)?.defaultModel ||
-        "llama-3.3-70b-versatile";
+        "openai/gpt-oss-120b";
       const nextModel =
         resolved === "cloud"
           ? state.cloudModel ||
@@ -354,7 +354,7 @@ export const useAppStore = create((set, get) => ({
   setCloudCredentials: ({ preset, model, apiKey, verified = true, models }) => {
     const validPreset = CLOUD_PRESETS.some((p) => p.id === preset) ? preset : "groq";
     const presetDefault =
-      CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "llama-3.3-70b-versatile";
+      CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "openai/gpt-oss-120b";
     const cleanModel = String(model || presetDefault).trim() || presetDefault;
     const cleanKey = String(apiKey || "").trim();
 
@@ -439,7 +439,7 @@ export const useAppStore = create((set, get) => ({
       configured: false,
       providerLabel: "Groq Cloud",
       baseUrl: "https://api.groq.com/openai/v1",
-      model: "llama-3.3-70b-versatile",
+      model: "openai/gpt-oss-120b",
     },
     lastCheckedAt: null,
     error: null,
@@ -499,7 +499,7 @@ export const useAppStore = create((set, get) => ({
         configured: Boolean(data?.cloud?.configured),
         providerLabel: data?.cloud?.providerLabel || "Groq Cloud",
         baseUrl: data?.cloud?.baseUrl || "https://api.groq.com/openai/v1",
-        model: data?.cloud?.model || "llama-3.3-70b-versatile",
+        model: data?.cloud?.model || "openai/gpt-oss-120b",
       };
 
       const currentSelection = get().selectedModel || readStoredModel();
@@ -575,7 +575,7 @@ export const useAppStore = create((set, get) => ({
           error: err?.message || "Backend unreachable",
         },
         selectedModel:
-          currentSelection || state.systemHealth.ollama.configuredModel || "llama-3.3-70b-versatile",
+          currentSelection || state.systemHealth.ollama.configuredModel || "openai/gpt-oss-120b",
         healthLoading: false,
       }));
     }

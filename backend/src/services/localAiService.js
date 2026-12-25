@@ -19,7 +19,7 @@ const DEFAULT_OLLAMA_FALLBACK_MODEL = 'llama3.2:1b-instruct-q4_K_M';
 const DEFAULT_OLLAMA_API_KEY = 'ollama';
 
 const DEFAULT_CLOUD_BASE_URL = 'https://api.groq.com/openai/v1';
-const DEFAULT_CLOUD_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_CLOUD_MODEL = 'openai/gpt-oss-120b';
 
 /**
  * Hardcoded HTTPS provider allowlist for BYOK requests (prevents SSRF).
@@ -29,7 +29,7 @@ const CLOUD_PROVIDER_PRESETS = Object.freeze({
     id: 'groq',
     label: 'Groq Cloud',
     baseUrl: 'https://api.groq.com/openai/v1',
-    defaultModel: 'llama-3.3-70b-versatile',
+    defaultModel: 'openai/gpt-oss-120b',
   }),
   openai: Object.freeze({
     id: 'openai',

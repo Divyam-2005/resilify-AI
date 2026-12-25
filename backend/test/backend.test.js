@@ -86,7 +86,7 @@ test('localAiService supports dual-mode Ollama + Cloud provider resolution and V
     const cloudResolved = await resolveAiProvider({ timeoutMs: 200 });
     assert.equal(cloudResolved.mode, 'cloud');
     assert.equal(cloudResolved.providerLabel, 'Groq Cloud');
-    assert.equal(cloudResolved.activeModel, 'llama-3.3-70b-versatile');
+    assert.equal(cloudResolved.activeModel, 'openai/gpt-oss-120b');
 
     // Vercel + auto + no LLM_API_KEY -> graceful demo mode
     delete process.env.LLM_API_KEY;
@@ -164,7 +164,7 @@ test('per-request BYOK header override switches runtime to cloud without mutatin
 
 test('sanitizeChatRequestPayload strips Ollama-only & unsupported fields and uses json_object for Cloud', () => {
   const dirty = {
-    model: 'llama-3.3-70b-versatile',
+    model: 'openai/gpt-oss-120b',
     temperature: 0.1,
     max_tokens: 512,
     messages: [{ role: 'system', content: 'Return JSON' }],
@@ -191,24 +191,25 @@ test('sanitizeChatRequestPayload strips Ollama-only & unsupported fields and use
     assert.equal(forbidden in cleaned, false, `Expected '${forbidden}' to be stripped for cloud`);
   }
   assert.deepEqual(cleaned.response_format, { type: 'json_object' });
-  assert.equal(cleaned.model, 'llama-3.3-70b-versatile');
+  assert.equal(cleaned.model, 'openai/gpt-oss-120b');
 });
 
 test('normalizeProviderModels filters non-chat models, strips Gemini models/ prefix, and pins defaults', () => {
-  // 1. Groq: filters audio/moderation/TTS, pins llama-3.3-70b-versatile
+  // 1. Groq: filters audio/moderation/TTS, pins openai/gpt-oss-120b ahead of allam-2-7b
   const groqModels = normalizeProviderModels('groq', [
     { id: 'whisper-large-v3', context_window: 448 },
     { id: 'playai-tts', context_window: 8192 },
     { id: 'canopylabs/orpheus-v1-english', context_window: 4000 },
     { id: 'meta-llama/llama-guard-4-12b', context_window: 131072 },
     { id: 'openai/gpt-oss-safeguard-20b', context_window: 131072 },
+    { id: 'allam-2-7b', context_window: 4096 },
     { id: 'llama-3.1-8b-instant', context_window: 131072 },
-    { id: 'llama-3.3-70b-versatile', context_window: 131072 },
+    { id: 'openai/gpt-oss-120b', context_window: 131072 },
     { id: 'qwen/qwen3-32b', context_window: 131072 },
   ]);
   assert.deepEqual(
     groqModels.map((m) => m.id),
-    ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b']
+    ['openai/gpt-oss-120b', 'allam-2-7b', 'llama-3.1-8b-instant', 'qwen/qwen3-32b']
   );
   assert.equal(groqModels[0].contextWindow, 131072);
 
@@ -343,9 +344,9 @@ test('verifyCloudCredentials discovers models (OpenRouter /models/user -> /model
       apiKey: 'gsk_test_fallback_123456',
     });
     assert.equal(fallbackRes.ok, true);
-    assert.equal(fallbackRes.model, 'llama-3.3-70b-versatile');
+    assert.equal(fallbackRes.model, 'openai/gpt-oss-120b');
     assert.deepEqual(fallbackRes.models, [
-      { id: 'llama-3.3-70b-versatile', label: 'llama-3.3-70b-versatile', contextWindow: null },
+      { id: 'openai/gpt-oss-120b', label: 'openai/gpt-oss-120b', contextWindow: null },
     ]);
   } finally {
     global.fetch = originalFetch;
@@ -360,7 +361,7 @@ test('BYOK Cloud override runs all 3 stages live (json_object, zero fallback) an
     headers: {
       'x-llm-provider': 'cloud',
       'x-llm-preset': 'groq',
-      'x-llm-model': 'llama-3.3-70b-versatile',
+      'x-llm-model': 'openai/gpt-oss-120b',
       'x-llm-api-key': secretKey,
     },
   });
@@ -463,12 +464,12 @@ test('BYOK Cloud override runs all 3 stages live (json_object, zero fallback) an
     for (const req of capturedRequests) {
       assert.equal(req.url, 'https://api.groq.com/openai/v1/chat/completions');
       assert.equal(req.authHeader, `Bearer ${secretKey}`);
-      assert.equal(req.body.model, 'llama-3.3-70b-versatile');
+      assert.equal(req.body.model, 'openai/gpt-oss-120b');
       assert.deepEqual(req.body.response_format, { type: 'json_object' });
       assert.ok(/json/i.test(req.body.messages?.[0]?.content || ''), 'System prompt must mention JSON');
     }
     assert.equal(okIncident.usedFallback, false);
-    assert.equal(okIncident.modelUsed, 'llama-3.3-70b-versatile');
+    assert.equal(okIncident.modelUsed, 'openai/gpt-oss-120b');
     assert.equal(JSON.stringify(okEvents).includes(secretKey), false);
 
     // 2. Upstream HTTP 401 failure echoing Bearer token -> scrubbed fallbackReason, zero key leak

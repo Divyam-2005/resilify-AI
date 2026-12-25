@@ -310,7 +310,7 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
 
   // Local form state for BYOK popover (never pre-populated with raw saved key)
   const [draftPreset, setDraftPreset] = useState(cloudPreset || "groq");
-  const [draftModel, setDraftModel] = useState(cloudModel || "llama-3.3-70b-versatile");
+  const [draftModel, setDraftModel] = useState(cloudModel || "openai/gpt-oss-120b");
   const [draftKey, setDraftKey] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [formError, setFormError] = useState("");
@@ -319,7 +319,7 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
   useEffect(() => {
     if (cloudPopoverOpen) {
       setDraftPreset(cloudPreset || "groq");
-      setDraftModel(cloudModel || "llama-3.3-70b-versatile");
+      setDraftModel(cloudModel || "openai/gpt-oss-120b");
       setDraftKey("");
       setFormError("");
     }
@@ -545,7 +545,7 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
         models={draftPreset === cloudPreset ? cloudModels : []}
         presetDefault={
           CLOUD_PRESETS.find((p) => p.id === draftPreset)?.defaultModel ||
-          "llama-3.3-70b-versatile"
+          "openai/gpt-oss-120b"
         }
         onSelect={handleSelectModel}
       />
