@@ -7,6 +7,8 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
+const { isLocalStorageMode } = require('../config/db');
+const localStore = require('../storage/localStore');
 
 const protect = async (req, res, next) => {
   let token;
@@ -21,7 +23,9 @@ const protect = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id).select('-password');
+    req.user = isLocalStorageMode()
+      ? await localStore.findUserById(decoded.id, { includePassword: false })
+      : await User.findById(decoded.id).select('-password');
 
     if (!req.user) {
       return next(

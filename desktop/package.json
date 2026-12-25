@@ -1,0 +1,78 @@
+{
+  "name": "resilify-ai-desktop",
+  "productName": "Resilify AI",
+  "version": "2.0.0",
+  "description": "Resilify AI — Local-First Autonomous SRE Desktop App for Local Ollama & Cloud BYOK",
+  "main": "main.js",
+  "private": true,
+  "author": "Resilify AI",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "generate:icon": "node scripts/generate-icon.js",
+    "prepare:bundle": "node scripts/prepare-bundle.js",
+    "start": "electron .",
+    "smoke": "node scripts/smoke-test.js",
+    "build:dir": "node scripts/prepare-bundle.js && electron-builder --win --x64 --dir --publish never",
+    "pack:dir": "electron-builder --win --x64 --dir --publish never",
+    "build:win": "node scripts/prepare-bundle.js && electron-builder --win nsis --x64 --publish never",
+    "pack:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.resilify.ai.desktop",
+    "productName": "Resilify AI",
+    "copyright": "Copyright © 2026 Resilify AI",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "assets/icon.png",
+      "assets/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bundle",
+        "to": "bundle",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Resilify AI",
+      "uninstallDisplayName": "Resilify AI",
+      "artifactName": "Resilify-AI-Setup-${version}.exe",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
+  }
+}

@@ -24,9 +24,16 @@ import {
   Search,
   Check,
   PencilLine,
+  Download,
 } from "lucide-react";
 import { CLOUD_PRESETS, maskApiKey, useAppStore } from "../store/useAppStore";
-import { verifyCloudCredentialsApi } from "../services/api";
+import {
+  verifyCloudCredentialsApi,
+  isDesktopApp,
+  isLocalHostOrigin,
+} from "../services/api";
+
+const DESKTOP_RELEASE_URL = "https://github.com/Divyam-2005/resilify-AI/releases/latest";
 
 function formatContextWindow(ctx) {
   if (!ctx || !Number.isFinite(ctx) || ctx <= 0) return "";
@@ -314,6 +321,11 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
   const [draftKey, setDraftKey] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [formError, setFormError] = useState("");
+  const [showDesktopDownload, setShowDesktopDownload] = useState(false);
+
+  useEffect(() => {
+    setShowDesktopDownload(!isDesktopApp() && !isLocalHostOrigin());
+  }, []);
 
   // Sync draft preset/model when popover opens
   useEffect(() => {
@@ -635,8 +647,47 @@ export default function AiModeSwitch({ inline = false, onActionDone }) {
         )}
       </div>
       <p className="text-[11px] text-ink-secondary leading-relaxed">
-        Local Ollama runs on <span className="font-mono text-ink-primary">localhost:11434</span> on your machine and isn&apos;t reachable from a remote cloud deployment.
+        {showDesktopDownload ? (
+          <>
+            Local Ollama runs on <span className="font-mono text-ink-primary">localhost:11434</span>{" "}
+            on your machine and isn&apos;t reachable from a remote cloud deployment.
+          </>
+        ) : (
+          <>
+            Local Ollama wasn&apos;t detected on{" "}
+            <span className="font-mono text-ink-primary">localhost:11434</span>. Start Ollama locally,
+            switch to Cloud BYOK, or try Demo Mode.
+          </>
+        )}
       </p>
+
+      {showDesktopDownload && (
+        <div className="space-y-1.5">
+          <a
+            href={DESKTOP_RELEASE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => {
+              closeLocalNotice();
+              onActionDone?.();
+            }}
+            style={{
+              borderColor: "var(--ai-border-tint)",
+              backgroundColor: "var(--ai-accent-soft)",
+            }}
+            className="w-full h-8 px-3 rounded-full border text-[11px] font-medium text-ink-primary inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+          >
+            <Download className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "var(--ai-accent)" }} />
+            Download Desktop App (.exe)
+          </a>
+          <p className="text-[10px] text-ink-secondary/90 leading-snug">
+            Windows SmartScreen may prompt — choose{" "}
+            <span className="text-ink-primary font-medium">More info → Run anyway</span>, or run
+            from source on GitHub.
+          </p>
+        </div>
+      )}
+
       <div className="flex items-center gap-2">
         <button
           type="button"

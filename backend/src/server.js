@@ -42,7 +42,13 @@ if (require.main === module && !process.env.VERCEL) {
         console.log(`   Mode:        ${process.env.NODE_ENV}`);
         console.log(`   Streaming:   Server-Sent Events (SSE)`);
         console.log(
-          `   MongoDB:     ${dbResult.connected ? `connected (${dbResult.host})` : `degraded (${dbResult.reason})`}`
+          `   Storage:     ${
+            dbResult.mode === 'local-file'
+              ? `Local Workspace (${dbResult.dataDir})`
+              : dbResult.connected
+              ? `MongoDB connected (${dbResult.host})`
+              : `MongoDB degraded (${dbResult.reason})`
+          }`
         );
         console.log(`   AI Provider: ${getConfiguredProviderMode()}`);
         console.log(`   Ollama API:  ${getOllamaOpenAIBaseUrl()} (${getConfiguredModel()})`);

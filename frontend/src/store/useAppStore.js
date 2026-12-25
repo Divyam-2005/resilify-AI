@@ -16,6 +16,8 @@ import {
   getStoredToken,
   setStoredAuth,
   clearStoredAuth,
+  createLocalDesktopSession,
+  isDesktopApp,
 } from "../services/api";
 
 const THEME_STORAGE_KEY = "resilify_theme";
@@ -90,6 +92,13 @@ export const getEffectiveRuntimeStatus = ({
   selectedModel,
 }) => {
   const mongo = systemHealth?.mongodb || {};
+  const storage = systemHealth?.storage || {
+    mode: mongo.mode || "mongodb",
+    connected: Boolean(mongo.connected),
+    label: mongo.mode === "local-file" ? "Local Workspace" : "MongoDB",
+    state: mongo.state || "disconnected",
+    latencyMs: mongo.latencyMs ?? null,
+  };
   const runtime = systemHealth?.runtime || {};
   const ollama = systemHealth?.ollama || {};
   const ollamaCount = Array.isArray(ollama.models) ? ollama.models.length : 0;
@@ -98,19 +107,30 @@ export const getEffectiveRuntimeStatus = ({
   const hasVerifiedByok =
     aiMode === "cloud" && Boolean(cloudApiKey) && Boolean(cloudKeyVerified);
   const serverAiLive = runtime.mode === "ollama" || runtime.mode === "cloud";
-  const mongoConnected = Boolean(mongo.connected);
+  const storageConnected = Boolean(storage.connected || mongo.connected);
+  const storageMode = storage.mode || mongo.mode || "mongodb";
+  const storageLabel =
+    storage.label || (storageMode === "local-file" ? "Local Workspace" : "MongoDB");
   const isLoading = systemHealth?.status === "loading";
   const isOffline = systemHealth?.status === "offline";
 
   let status = "degraded";
   if (isLoading) status = "loading";
   else if (isOffline) status = "offline";
-  else if (mongoConnected && (hasVerifiedByok || serverAiLive)) status = "ok";
+  else if (storageConnected && (hasVerifiedByok || serverAiLive)) status = "ok";
 
   const cleanSelected =
     selectedModel && selectedModel !== "demo-simulator" && selectedModel !== "rule-based-fallback"
       ? selectedModel
       : "";
+
+  const baseStorage = {
+    storageMode,
+    storageLabel,
+    storageConnected,
+    storageState: storage.state || mongo.state || "disconnected",
+    storageLatencyMs: storage.latencyMs ?? mongo.latencyMs ?? null,
+  };
 
   if (hasVerifiedByok) {
     const activeModel =
@@ -122,6 +142,7 @@ export const getEffectiveRuntimeStatus = ({
       providerLabel: `${presetMeta.providerLabel} (BYOK)`,
       activeModel,
       modelCount: cloudModels.length,
+      ...baseStorage,
     };
   }
 
@@ -133,6 +154,7 @@ export const getEffectiveRuntimeStatus = ({
       providerLabel: `${runtime.providerLabel || "Local Ollama"} (${ollamaCount || 1})`,
       activeModel: cleanSelected || runtime.activeModel || ollama.configuredModel || "",
       modelCount: ollamaCount,
+      ...baseStorage,
     };
   }
 
@@ -144,6 +166,7 @@ export const getEffectiveRuntimeStatus = ({
       providerLabel: runtime.providerLabel || "Cloud LLM",
       activeModel: cleanSelected || runtime.activeModel || systemHealth?.cloud?.model || "",
       modelCount: 0,
+      ...baseStorage,
     };
   }
 
@@ -154,6 +177,7 @@ export const getEffectiveRuntimeStatus = ({
     providerLabel: isLoading ? "Checking…" : "Demo Mode",
     activeModel: isLoading ? "" : "demo-simulator",
     modelCount: 0,
+    ...baseStorage,
   };
 };
 
@@ -198,6 +222,9 @@ const applyThemeToDom = (theme) => {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.style.colorScheme = theme;
+  if (typeof window !== "undefined" && typeof window.__RESILIFY_DESKTOP__?.setTheme === "function") {
+    window.__RESILIFY_DESKTOP__.setTheme(theme);
+  }
 };
 
 const readInitialTheme = () => {
@@ -426,7 +453,14 @@ export const useAppStore = create((set, get) => ({
       activeModel: "",
       configuredProvider: "auto",
     },
-    mongodb: { connected: false, state: "unknown", latencyMs: null },
+    storage: {
+      mode: "mongodb",
+      connected: false,
+      label: "MongoDB",
+      state: "unknown",
+      latencyMs: null,
+    },
+    mongodb: { connected: false, mode: "mongodb", state: "unknown", latencyMs: null },
     ollama: {
       connected: false,
       baseUrl: "http://localhost:11434",
@@ -533,8 +567,16 @@ export const useAppStore = create((set, get) => ({
         aiMode: shouldAutoCloud ? "cloud" : stateBefore.aiMode,
         systemHealth: {
           status: data?.status || "degraded",
+          desktop: Boolean(data?.desktop),
           runtime,
-          mongodb: data?.mongodb || { connected: false, state: "disconnected" },
+          storage: data?.storage || {
+            mode: data?.mongodb?.mode || "mongodb",
+            connected: Boolean(data?.mongodb?.connected),
+            label: data?.mongodb?.mode === "local-file" ? "Local Workspace" : "MongoDB",
+            state: data?.mongodb?.state || "disconnected",
+            latencyMs: data?.mongodb?.latencyMs ?? null,
+          },
+          mongodb: data?.mongodb || { connected: false, mode: "mongodb", state: "disconnected" },
           ollama: {
             connected: Boolean(data?.ollama?.connected),
             baseUrl: data?.ollama?.baseUrl || "http://localhost:11434",
@@ -568,6 +610,11 @@ export const useAppStore = create((set, get) => ({
             providerLabel: "Backend Offline",
             activeModel: "demo-simulator",
             configuredProvider: state.systemHealth.runtime?.configuredProvider || "auto",
+          },
+          storage: {
+            ...(state.systemHealth.storage || {}),
+            connected: false,
+            state: "unreachable",
           },
           mongodb: { ...state.systemHealth.mongodb, connected: false, state: "unreachable" },
           ollama: { ...state.systemHealth.ollama, connected: false },
@@ -660,12 +707,31 @@ export const useAppStore = create((set, get) => ({
     });
   },
 
+  ensureLocalDesktopAuth: async () => {
+    if (!isDesktopApp()) return;
+    if (getStoredToken()) return;
+    if (readSession("resilify_desktop_signed_out", "") === "true") return;
+    try {
+      const data = await createLocalDesktopSession();
+      if (data?.token && data?.user) {
+        setStoredAuth(data.token, data.user);
+        set({ token: data.token, user: data.user, authHydrated: true });
+      }
+    } catch {
+      // Fall back to normal login flow if unavailable
+    }
+  },
+
   setAuth: (token, user) => {
+    writeSession("resilify_desktop_signed_out", null);
     setStoredAuth(token, user);
     set({ token, user, authHydrated: true });
   },
 
   clearAuth: () => {
+    if (isDesktopApp()) {
+      writeSession("resilify_desktop_signed_out", "true");
+    }
     clearStoredAuth();
     set({ token: null, user: null, authHydrated: true });
   },

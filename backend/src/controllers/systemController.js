@@ -5,7 +5,13 @@
  */
 'use strict';
 
-const { connectDB, isDBConnected, getMongoHealth } = require('../config/db');
+const {
+  connectDB,
+  isDBConnected,
+  getMongoHealth,
+  getStorageMode,
+  isLocalStorageMode,
+} = require('../config/db');
 const {
   resolveAiProvider,
   verifyCloudCredentials,
@@ -17,7 +23,7 @@ const AppError = require('../utils/AppError');
 
 const getSystemHealth = async (req, res, next) => {
   try {
-    if (!isDBConnected() && (process.env.MONGODB_URI || process.env.MONGO_URI)) {
+    if (!isLocalStorageMode() && !isDBConnected() && (process.env.MONGODB_URI || process.env.MONGO_URI)) {
       await connectDB();
     }
 
@@ -26,6 +32,7 @@ const getSystemHealth = async (req, res, next) => {
       resolveAiProvider({ timeoutMs: 1500 }),
     ]);
 
+    const storageMode = mongodb.mode || getStorageMode();
     const aiLive = aiRuntime.mode === 'ollama' || aiRuntime.mode === 'cloud';
     const status = mongodb.connected && aiLive ? 'ok' : 'degraded';
 
@@ -35,6 +42,7 @@ const getSystemHealth = async (req, res, next) => {
       version: '2.0.0',
       environment: process.env.NODE_ENV || 'development',
       vercel: Boolean(process.env.VERCEL),
+      desktop: Boolean(process.env.RESILIFY_ELECTRON === '1' || process.versions?.electron),
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.round(process.uptime()),
       activePipelines: getActiveRunCount(),
@@ -43,6 +51,16 @@ const getSystemHealth = async (req, res, next) => {
         providerLabel: aiRuntime.providerLabel,
         activeModel: aiRuntime.activeModel,
         configuredProvider: aiRuntime.configuredProvider,
+      },
+      storage: {
+        mode: storageMode,
+        connected: Boolean(mongodb.connected),
+        label: storageMode === 'local-file' ? 'Local Workspace' : 'MongoDB',
+        state: mongodb.state,
+        latencyMs: mongodb.latencyMs ?? null,
+        ...(storageMode === 'local-file'
+          ? { dataDir: mongodb.dataDir || null }
+          : { host: mongodb.host || null, database: mongodb.database || null }),
       },
       mongodb,
       ollama: aiRuntime.ollama,

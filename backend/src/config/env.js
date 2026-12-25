@@ -44,9 +44,15 @@ const validateEnv = () => {
 
   const isVercel = Boolean(process.env.VERCEL);
   const isProduction = process.env.NODE_ENV === 'production';
+  const explicitMode = String(process.env.RESILIFY_STORAGE_MODE || '').trim().toLowerCase();
+  const usingLocalStorage =
+    explicitMode === 'local' ||
+    explicitMode === 'local-file' ||
+    (!isVercel && explicitMode !== 'mongodb' && !process.env.MONGODB_URI);
+
   const missingCritical = [];
 
-  if (!process.env.MONGODB_URI) {
+  if (!process.env.MONGODB_URI && !usingLocalStorage) {
     missingCritical.push('MONGODB_URI');
   }
   if (!process.env.JWT_SECRET) {
@@ -54,22 +60,26 @@ const validateEnv = () => {
   }
 
   if (missingCritical.length > 0) {
-    // Fail fast on standalone production servers; on Vercel keep alive so /api/system/health reports diagnostics
-    if (isProduction && !isVercel) {
+    // Fail fast on standalone production servers (except Vercel & local-file desktop mode)
+    if (isProduction && !isVercel && !usingLocalStorage) {
       console.error(
         `\n❌ STARTUP ERROR: Missing required production environment variables:\n   ${missingCritical.join(', ')}\n`
       );
       process.exit(1);
     }
 
-    console.warn(
-      `\n⚠️  ENV WARNING: Missing environment variables: ${missingCritical.join(', ')}.`
-    );
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn(
+        `\n⚠️  ENV WARNING: Missing environment variables: ${missingCritical.join(', ')}.`
+      );
+    }
     if (!process.env.JWT_SECRET) {
       process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
-      console.warn('   → Generated ephemeral JWT_SECRET for this session.');
+      if (process.env.NODE_ENV !== 'test') {
+        console.warn('   → Generated ephemeral JWT_SECRET for this session.');
+      }
     }
-    if (!process.env.MONGODB_URI) {
+    if (!process.env.MONGODB_URI && !usingLocalStorage && process.env.NODE_ENV !== 'test') {
       console.warn(
         '   → Running without MONGODB_URI. Health endpoint will report degraded DB state until configured.\n'
       );

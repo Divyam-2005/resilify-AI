@@ -6,6 +6,8 @@
 const mongoose = require('mongoose');
 const Incident = require('../models/Incident');
 const AppError = require('../utils/AppError');
+const { isLocalStorageMode } = require('../config/db');
+const localStore = require('../storage/localStore');
 const { runPipeline } = require('../services/incidentService');
 const { runVerification, getAllowedCommandNames } = require('../services/sandboxService');
 const {
@@ -35,6 +37,29 @@ const getIncidentPresets = (req, res) => {
 const getIncidents = async (req, res, next) => {
   try {
     const { page, limit, severity, status, search } = req.query;
+
+    if (isLocalStorageMode()) {
+      const { incidents, total } = await localStore.findIncidents({
+        userId: req.user._id,
+        severity,
+        status,
+        search,
+        page,
+        limit,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: incidents,
+        pagination: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit),
+        },
+      });
+    }
+
     const query = { userId: req.user._id };
 
     if (severity) query.severity = severity;
@@ -273,10 +298,12 @@ const cancelIncidentPipeline = async (req, res, next) => {
  */
 const getIncidentById = async (req, res, next) => {
   try {
-    const incident = await Incident.findOne({
-      _id: req.params.id,
-      userId: req.user._id,
-    });
+    const incident = isLocalStorageMode()
+      ? await localStore.findIncidentById(req.params.id, req.user._id)
+      : await Incident.findOne({
+          _id: req.params.id,
+          userId: req.user._id,
+        });
 
     if (!incident) {
       return next(new AppError('Incident not found.', 404, 'INCIDENT_NOT_FOUND'));
@@ -294,11 +321,13 @@ const getIncidentById = async (req, res, next) => {
 const updateIncidentStatus = async (req, res, next) => {
   try {
     const { status } = req.body;
-    const incident = await Incident.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user._id },
-      { status },
-      { new: true, runValidators: true }
-    );
+    const incident = isLocalStorageMode()
+      ? await localStore.updateIncident(req.params.id, req.user._id, { status })
+      : await Incident.findOneAndUpdate(
+          { _id: req.params.id, userId: req.user._id },
+          { status },
+          { new: true, runValidators: true }
+        );
 
     if (!incident) {
       return next(new AppError('Incident not found.', 404, 'INCIDENT_NOT_FOUND'));
@@ -315,10 +344,12 @@ const updateIncidentStatus = async (req, res, next) => {
  */
 const deleteIncident = async (req, res, next) => {
   try {
-    const incident = await Incident.findOneAndDelete({
-      _id: req.params.id,
-      userId: req.user._id,
-    });
+    const incident = isLocalStorageMode()
+      ? await localStore.deleteIncident(req.params.id, req.user._id)
+      : await Incident.findOneAndDelete({
+          _id: req.params.id,
+          userId: req.user._id,
+        });
 
     if (!incident) {
       return next(new AppError('Incident not found.', 404, 'INCIDENT_NOT_FOUND'));
@@ -347,10 +378,13 @@ const verifyIncidentPatch = async (req, res, next) => {
   res.on('close', onDisconnect);
 
   try {
-    const incident = await Incident.findOne({
-      _id: req.params.id,
-      userId: req.user._id,
-    });
+    const localMode = isLocalStorageMode();
+    const incident = localMode
+      ? await localStore.findIncidentById(req.params.id, req.user._id)
+      : await Incident.findOne({
+          _id: req.params.id,
+          userId: req.user._id,
+        });
 
     if (!incident) {
       return next(new AppError('Incident not found.', 404, 'INCIDENT_NOT_FOUND'));
@@ -364,17 +398,26 @@ const verifyIncidentPatch = async (req, res, next) => {
       signal: controller.signal,
     });
 
-    incident.verificationResult = result;
-    if (result.success) {
-      incident.status = 'RESOLVED';
+    let updatedIncident;
+    if (localMode) {
+      updatedIncident = await localStore.updateIncident(req.params.id, req.user._id, {
+        verificationResult: result,
+        ...(result.success ? { status: 'RESOLVED' } : {}),
+      });
+    } else {
+      incident.verificationResult = result;
+      if (result.success) {
+        incident.status = 'RESOLVED';
+      }
+      await incident.save();
+      updatedIncident = incident;
     }
-    await incident.save();
 
     return res.status(200).json({
       success: true,
       allowedCommands: getAllowedCommandNames(),
       verification: result,
-      incident,
+      incident: updatedIncident,
     });
   } catch (error) {
     return next(error);

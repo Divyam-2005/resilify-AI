@@ -9,7 +9,7 @@
  */
 import Head from "next/head";
 import Link from "next/link";
-import { ArrowRight, Cloud, Cpu, Database, Terminal } from "lucide-react";
+import { ArrowRight, Cloud, Cpu, Database, HardDrive, Terminal } from "lucide-react";
 import LuminousHalo from "../components/LuminousHalo";
 import SpotlightCard from "../components/SpotlightCard";
 import ResilifyLogo from "../components/ResilifyLogo";
@@ -59,7 +59,6 @@ export default function OverviewPage() {
   const activePipelineRunning = useAppStore((s) => s.activePipelineRunning);
   const openCommandPalette = useAppStore((s) => s.openCommandPalette);
 
-  const mongo = systemHealth?.mongodb || {};
   const effective = getEffectiveRuntimeStatus({
     systemHealth,
     aiMode,
@@ -70,6 +69,7 @@ export default function OverviewPage() {
     cloudModels,
     selectedModel,
   });
+  const StorageIcon = effective.storageMode === "local-file" ? HardDrive : Database;
 
   const handleExplorePipeline = (e) => {
     e.preventDefault();
@@ -192,14 +192,16 @@ export default function OverviewPage() {
               </div>
 
               <div className="inline-flex items-center gap-2">
-                <Database className="w-3.5 h-3.5 text-accent-primary" strokeWidth={1.75} />
-                <span className="text-ink-secondary">MongoDB</span>
+                <StorageIcon className="w-3.5 h-3.5 text-accent-primary" strokeWidth={1.75} />
+                <span className="text-ink-secondary">{effective.storageLabel}</span>
                 <span className="font-mono text-ink-primary">
-                  {mongo.connected
-                    ? mongo.latencyMs != null
-                      ? `${mongo.latencyMs}ms`
+                  {effective.storageConnected
+                    ? effective.storageMode === "local-file"
+                      ? "connected"
+                      : effective.storageLatencyMs != null
+                      ? `${effective.storageLatencyMs}ms`
                       : "connected"
-                    : mongo.state || "disconnected"}
+                    : effective.storageState || "disconnected"}
                 </span>
               </div>
 

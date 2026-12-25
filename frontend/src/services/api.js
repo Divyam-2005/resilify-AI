@@ -25,6 +25,19 @@ const resolveApiBaseUrl = () => {
 
 export const API_BASE_URL = resolveApiBaseUrl();
 
+export const isDesktopApp = () =>
+  typeof window !== "undefined" &&
+  Boolean(
+    window.__RESILIFY_DESKTOP__?.isDesktop ||
+      /Electron\//i.test(window.navigator?.userAgent || "")
+  );
+
+export const isLocalHostOrigin = () => {
+  if (typeof window === "undefined") return false;
+  const host = String(window.location?.hostname || "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+};
+
 const TOKEN_KEY = "resilify_token";
 const USER_KEY = "resilify_user";
 
@@ -151,6 +164,7 @@ const PUBLIC_PATHS = [
   "/incidents/presets",
   "/auth/login",
   "/auth/register",
+  "/auth/local-session",
   "/health",
 ];
 
@@ -421,6 +435,11 @@ export const loginUser = async ({ email, password }) => {
 
 export const registerUser = async ({ name, email, password }) => {
   const { data } = await api.post("/auth/register", { name, email, password });
+  return data;
+};
+
+export const createLocalDesktopSession = async () => {
+  const { data } = await api.post("/auth/local-session");
   return data;
 };
 

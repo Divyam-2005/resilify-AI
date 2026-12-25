@@ -12,6 +12,7 @@ import {
   Search,
   Cpu,
   Database,
+  HardDrive,
   LogOut,
   LogIn,
   ArrowRight,
@@ -96,7 +97,6 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
     };
   }, [open, onClose, returnFocusRef]);
 
-  const mongo = systemHealth?.mongodb || {};
   const effective = getEffectiveRuntimeStatus({
     systemHealth,
     aiMode,
@@ -107,6 +107,7 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
     cloudModels,
     selectedModel,
   });
+  const StorageIcon = effective.storageMode === "local-file" ? HardDrive : Database;
 
   const handleLogout = () => {
     clearAuth();
@@ -221,11 +222,15 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-                <Database className="w-3.5 h-3.5 text-accent-primary" />
-                MongoDB
+                <StorageIcon className="w-3.5 h-3.5 text-accent-primary" />
+                {effective.storageLabel}
               </span>
-              <span className={mongo.connected ? "text-accent-primary font-medium" : "text-ink-secondary"}>
-                {mongo.connected ? "Connected" : "Degraded"}
+              <span
+                className={
+                  effective.storageConnected ? "text-accent-primary font-medium" : "text-ink-secondary"
+                }
+              >
+                {effective.storageConnected ? "Connected" : "Degraded"}
               </span>
             </div>
           </div>

@@ -81,6 +81,11 @@ const spawnBoundedNode = ({ args, cwd, timeoutMs, maxOutputBytes, onStdout, sign
     }
 
     const startTime = Date.now();
+    // Inside packaged Electron apps, run process.execPath as pure Node.js so
+    // users never need Node.js installed separately on their PC.
+    const isElectron = Boolean(
+      (process.versions && process.versions.electron) || process.env.RESILIFY_ELECTRON === '1'
+    );
     // Minimal sanitized environment (does not expose secrets like MONGODB_URI or JWT_SECRET)
     const safeEnv = {
       PATH: process.env.PATH || '',
@@ -88,6 +93,7 @@ const spawnBoundedNode = ({ args, cwd, timeoutMs, maxOutputBytes, onStdout, sign
       SYSTEMROOT: process.env.SYSTEMROOT || '',
       TEMP: os.tmpdir(),
       TMP: os.tmpdir(),
+      ...(isElectron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     };
 
     const child = spawn(process.execPath, args, {

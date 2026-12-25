@@ -9,6 +9,8 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
+const { isLocalStorageMode } = require('../config/db');
+const localStore = require('../storage/localStore');
 const { runPipeline } = require('../services/incidentService');
 const { createAbortError } = require('../services/localAiService');
 
@@ -98,12 +100,14 @@ const processWebhook = async (req, res, next) => {
       if (!mongoose.Types.ObjectId.isValid(String(reqUserId))) {
         return next(new AppError('Invalid userId supplied to webhook.', 400, 'INVALID_ID'));
       }
-      user = await User.findById(reqUserId);
+      user = isLocalStorageMode()
+        ? await localStore.findUserById(reqUserId)
+        : await User.findById(reqUserId);
       if (!user) {
         return next(new AppError('Specified webhook userId does not exist.', 404, 'USER_NOT_FOUND'));
       }
     } else {
-      user = await User.findOne();
+      user = isLocalStorageMode() ? await localStore.findFirstUser() : await User.findOne();
     }
 
     if (!user) {

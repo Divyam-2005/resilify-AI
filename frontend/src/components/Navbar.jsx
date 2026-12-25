@@ -12,7 +12,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { Sun, Moon, Search, Menu, X, Cpu, Cloud, Sparkles, Database } from "lucide-react";
+import { Sun, Moon, Search, Menu, X, Cpu, Cloud, Sparkles, Database, HardDrive } from "lucide-react";
 import ResilifyLogo from "./ResilifyLogo";
 import AiModeSwitch from "./AiModeSwitch";
 import { getEffectiveRuntimeStatus, useAppStore } from "../store/useAppStore";
@@ -52,7 +52,6 @@ function QuietHealthDot() {
   const selectedModel = useAppStore((s) => s.selectedModel);
   const [tooltipOpen, setTooltipOpen] = useState(false);
 
-  const mongo = systemHealth?.mongodb || {};
   const effective = getEffectiveRuntimeStatus({
     systemHealth,
     aiMode,
@@ -63,6 +62,7 @@ function QuietHealthDot() {
     cloudModels,
     selectedModel,
   });
+  const StorageIcon = effective.storageMode === "local-file" ? HardDrive : Database;
 
   let dotClass = "bg-ink-secondary/50";
   let statusLabel = "Checking";
@@ -145,15 +145,21 @@ function QuietHealthDot() {
 
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-                <Database className="w-3.5 h-3.5 text-accent-primary" />
-                MongoDB
+                <StorageIcon className="w-3.5 h-3.5 text-accent-primary" />
+                {effective.storageLabel}
               </span>
-              <span className={mongo.connected ? "text-ink-primary font-medium" : "text-ink-secondary"}>
-                {mongo.connected
-                  ? mongo.latencyMs != null
-                    ? `Connected · ${mongo.latencyMs}ms`
+              <span
+                className={
+                  effective.storageConnected ? "text-ink-primary font-medium" : "text-ink-secondary"
+                }
+              >
+                {effective.storageConnected
+                  ? effective.storageMode === "local-file"
+                    ? "Connected"
+                    : effective.storageLatencyMs != null
+                    ? `Connected · ${effective.storageLatencyMs}ms`
                     : "Connected"
-                  : mongo.state || "Disconnected"}
+                  : effective.storageState || "Disconnected"}
               </span>
             </div>
 
@@ -181,7 +187,12 @@ function QuietHealthDot() {
   );
 }
 
-export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) {
+export default function Navbar({
+  mobileOpen,
+  onToggleMobile,
+  mobileToggleRef,
+  desktopOffset = false,
+}) {
   const router = useRouter();
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -201,10 +212,12 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
   const isHeroRoute = router.pathname === "/";
   const useTransparent = isHeroRoute && !scrolled && !mobileOpen;
 
+  const topPos = desktopOffset ? "top-8" : "top-0";
+
   return (
     <header
       className={`${
-        isHeroRoute ? "fixed top-0 left-0 right-0" : "sticky top-0"
+        isHeroRoute ? `fixed ${topPos} left-0 right-0` : `sticky ${topPos}`
       } z-50 w-full transition-all duration-300 ${
         useTransparent ? "bg-transparent border-b border-transparent" : "glass-nav"
       }`}

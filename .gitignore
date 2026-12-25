@@ -24,6 +24,7 @@ credentials/
 node_modules/
 frontend/node_modules/
 backend/node_modules/
+desktop/node_modules/
 .pnp
 .pnp.js
 
@@ -36,10 +37,12 @@ frontend/build/
 frontend/.next/cache/
 
 # ------------------------------------
-# EXPRESS / NODE BUILD OUTPUT
+# EXPRESS / NODE & DESKTOP BUILD OUTPUT
 # ------------------------------------
 backend/dist/
 backend/build/
+desktop/dist/
+desktop/bundle/
 
 # ------------------------------------
 # LOGS

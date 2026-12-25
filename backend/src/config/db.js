@@ -7,6 +7,24 @@
 
 const mongoose = require('mongoose');
 const AppError = require('../utils/AppError');
+const localStore = require('../storage/localStore');
+
+/**
+ * Determines whether Resilify should use the zero-config pure-JS atomic JSON store.
+ * - Explicit `RESILIFY_STORAGE_MODE=local` always activates local-file mode.
+ * - Explicit `RESILIFY_STORAGE_MODE=mongodb` forces MongoDB mode.
+ * - Outside Vercel, missing `MONGODB_URI` / `MONGO_URI` automatically activates local-file mode.
+ * - Whenever `MONGODB_URI` is provided (including Vercel Atlas), MongoDB mode stays active.
+ */
+const isLocalStorageMode = () => {
+  const mode = String(process.env.RESILIFY_STORAGE_MODE || '').trim().toLowerCase();
+  if (mode === 'local' || mode === 'local-file') return true;
+  if (mode === 'mongodb' || mode === 'mongo') return false;
+  if (process.env.VERCEL) return false;
+  return !(process.env.MONGODB_URI || process.env.MONGO_URI);
+};
+
+const getStorageMode = () => (isLocalStorageMode() ? 'local-file' : 'mongodb');
 
 const READY_STATE_LABELS = {
   0: 'disconnected',
@@ -41,24 +59,41 @@ const registerConnectionListeners = () => {
   });
 };
 
-const isDBConnected = () => mongoose.connection.readyState === 1;
+const isDBConnected = () => {
+  if (isLocalStorageMode()) return true;
+  return mongoose.connection.readyState === 1;
+};
 
 /**
- * Connects to MongoDB with promise caching across cold Vercel invocations.
- * Returns { connected: boolean, host?: string, reason?: string }.
+ * Connects to MongoDB with promise caching across cold Vercel invocations,
+ * or initializes the zero-config local atomic JSON store when in local-file mode.
+ * Returns { connected: boolean, mode: 'mongodb' | 'local-file', host?: string, reason?: string }.
  */
 const connectDB = async () => {
+  if (isLocalStorageMode()) {
+    const info = await localStore.ensureReady();
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(`✅ Local Workspace storage ready: ${info.dataDir}`);
+    }
+    return {
+      connected: true,
+      mode: 'local-file',
+      host: info.dataDir,
+      dataDir: info.dataDir,
+    };
+  }
+
   registerConnectionListeners();
 
   if (mongoose.connection.readyState === 1) {
     dbCache.lastConnectError = null;
-    return { connected: true, host: mongoose.connection.host };
+    return { connected: true, mode: 'mongodb', host: mongoose.connection.host };
   }
 
   const uri = process.env.MONGODB_URI || process.env.MONGO_URI;
   if (!uri) {
     dbCache.lastConnectError = 'MONGODB_URI is not configured.';
-    return { connected: false, reason: dbCache.lastConnectError };
+    return { connected: false, mode: 'mongodb', reason: dbCache.lastConnectError };
   }
 
   if (!dbCache.promise) {
@@ -85,21 +120,30 @@ const connectDB = async () => {
 
   try {
     const conn = await dbCache.promise;
-    return { connected: true, host: conn.connection.host };
+    return { connected: true, mode: 'mongodb', host: conn.connection.host };
   } catch (error) {
     if (process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
       throw error;
     }
-    return { connected: false, reason: dbCache.lastConnectError || scrubUriSecrets(error.message) };
+    return {
+      connected: false,
+      mode: 'mongodb',
+      reason: dbCache.lastConnectError || scrubUriSecrets(error.message),
+    };
   }
 };
 
 /**
  * Express middleware that awaits cached MongoDB connection on incoming requests
- * (critical for Vercel cold invocations).
+ * (or ensures the local atomic JSON store is initialized in local-file mode).
  */
 const ensureDBConnection = ({ required = false } = {}) => async (req, res, next) => {
   try {
+    if (isLocalStorageMode()) {
+      await localStore.ensureReady();
+      return next();
+    }
+
     if (!isDBConnected() && (process.env.MONGODB_URI || process.env.MONGO_URI)) {
       await connectDB();
     }
@@ -130,15 +174,20 @@ const ensureDBConnection = ({ required = false } = {}) => async (req, res, next)
 };
 
 /**
- * Probes MongoDB connection state with a short ping timeout.
+ * Probes active storage backend (`local-file` or `mongodb`) with a short timeout.
  */
 const getMongoHealth = async (timeoutMs = 2000) => {
+  if (isLocalStorageMode()) {
+    return localStore.healthCheck();
+  }
+
   const readyState = mongoose.connection.readyState;
   const state = READY_STATE_LABELS[readyState] || 'unknown';
 
   if (readyState !== 1 || !mongoose.connection.db) {
     return {
       connected: false,
+      mode: 'mongodb',
       state,
       host: mongoose.connection.host || null,
       database: mongoose.connection.name || null,
@@ -161,6 +210,7 @@ const getMongoHealth = async (timeoutMs = 2000) => {
 
     return {
       connected: true,
+      mode: 'mongodb',
       state: 'connected',
       host: mongoose.connection.host || null,
       database: mongoose.connection.name || null,
@@ -169,6 +219,7 @@ const getMongoHealth = async (timeoutMs = 2000) => {
   } catch (err) {
     return {
       connected: false,
+      mode: 'mongodb',
       state: 'degraded',
       host: mongoose.connection.host || null,
       database: mongoose.connection.name || null,
@@ -178,4 +229,11 @@ const getMongoHealth = async (timeoutMs = 2000) => {
   }
 };
 
-module.exports = { connectDB, isDBConnected, ensureDBConnection, getMongoHealth };
+module.exports = {
+  isLocalStorageMode,
+  getStorageMode,
+  connectDB,
+  isDBConnected,
+  ensureDBConnection,
+  getMongoHealth,
+};

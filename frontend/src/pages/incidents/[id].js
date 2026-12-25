@@ -50,7 +50,12 @@ function formatMs(ms) {
 
 export default function IncidentDetailPage() {
   const router = useRouter();
-  const { id } = router.query;
+  const queryId = Array.isArray(router.query.id) ? router.query.id[0] : router.query.id;
+  const fallbackPathId =
+    typeof window !== "undefined"
+      ? window.location.pathname.match(/^\/incidents\/([a-fA-F0-9]{24})\/?$/)?.[1] || null
+      : null;
+  const id = queryId || fallbackPathId;
   const setPendingPreset = useAppStore((s) => s.setPendingPreset);
   const addToast = useAppStore((s) => s.addToast);
 

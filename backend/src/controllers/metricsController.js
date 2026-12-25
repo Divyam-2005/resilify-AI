@@ -6,7 +6,8 @@
 'use strict';
 
 const Incident = require('../models/Incident');
-const { isDBConnected } = require('../config/db');
+const { isDBConnected, isLocalStorageMode } = require('../config/db');
+const localStore = require('../storage/localStore');
 const { INCIDENT_PRESETS } = require('../data/presets');
 
 /**
@@ -72,6 +73,10 @@ const buildEmptyMetricsPayload = (systemStatus = 'DEGRADED') => ({
  * Shared MongoDB aggregation pipeline used for both fleet-wide and user-scoped telemetry.
  */
 const aggregateTelemetry = async (matchFilter = {}) => {
+  if (isLocalStorageMode()) {
+    return localStore.aggregateTelemetry(matchFilter);
+  }
+
   const sevenDaysAgo = new Date();
   sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 6);
   sevenDaysAgo.setUTCHours(0, 0, 0, 0);

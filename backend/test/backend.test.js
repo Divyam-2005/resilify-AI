@@ -7,6 +7,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-secret-for-resilify-v2-verification';
@@ -14,6 +17,8 @@ delete process.env.MONGODB_URI;
 
 const app = require('../src/app');
 const Incident = require('../src/models/Incident');
+const { isLocalStorageMode } = require('../src/config/db');
+const localStore = require('../src/storage/localStore');
 const { ruleBasedParse } = require('../src/agents/parserAgent');
 const { runVerification } = require('../src/services/sandboxService');
 const { runPipeline } = require('../src/services/incidentService');
@@ -726,5 +731,161 @@ test('Live HTTP server: /api/system/health, /api/incidents/presets, /api/metrics
     }
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Zero-config local JSON storage adapter persists incidents, auth, and telemetry without MongoDB', async () => {
+  const prevStorageMode = process.env.RESILIFY_STORAGE_MODE;
+  const prevDataDir = process.env.RESILIFY_DATA_DIR;
+  const prevMongoUri = process.env.MONGODB_URI;
+  const prevVercel = process.env.VERCEL;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'resilify-local-store-test-'));
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // MongoDB Atlas mode stays intact whenever MONGODB_URI is provided
+    delete process.env.RESILIFY_STORAGE_MODE;
+    delete process.env.VERCEL;
+    process.env.MONGODB_URI = 'mongodb+srv://user:pass@cluster.example.net/resilify';
+    assert.equal(isLocalStorageMode(), false);
+
+    // Local storage activates automatically when MONGODB_URI is unset
+    delete process.env.MONGODB_URI;
+    process.env.RESILIFY_STORAGE_MODE = 'local';
+    process.env.RESILIFY_DATA_DIR = tempDir;
+    localStore.resetCache();
+    assert.equal(isLocalStorageMode(), true);
+
+    // 1. /api/system/health exposes local-file storage mode cleanly
+    const healthRes = await fetch(`${base}/api/system/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.storage.mode, 'local-file');
+    assert.equal(health.storage.connected, true);
+    assert.equal(health.storage.label, 'Local Workspace');
+    assert.equal(health.mongodb.mode, 'local-file');
+    assert.equal(health.mongodb.connected, true);
+
+    // 2. Local workspace auto-session works on loopback
+    const sessionRes = await fetch(`${base}/api/auth/local-session`, { method: 'POST' });
+    assert.equal(sessionRes.status, 200);
+    const sessionBody = await sessionRes.json();
+    assert.ok(sessionBody.token);
+    assert.equal(sessionBody.user.email, 'operator@resilify.local');
+    const authHeader = { Authorization: `Bearer ${sessionBody.token}` };
+
+    // 3. Persist two incidents through the real API without MongoDB
+    const p1 = INCIDENT_PRESETS[0];
+    const p2 = INCIDENT_PRESETS[1];
+
+    const create1 = await fetch(`${base}/api/incidents/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({
+        rawLog: p1.log,
+        serviceName: p1.serviceName,
+        demoMode: true,
+        runSandbox: true,
+      }),
+    });
+    assert.equal(create1.status, 201);
+    const inc1 = (await create1.json()).data;
+    assert.ok(/^[a-f0-9]{24}$/.test(inc1._id));
+    assert.equal(inc1.verificationResult.success, true);
+
+    const create2 = await fetch(`${base}/api/incidents/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({
+        rawLog: p2.log,
+        serviceName: p2.serviceName,
+        demoMode: true,
+        runSandbox: true,
+      }),
+    });
+    assert.equal(create2.status, 201);
+    const inc2 = (await create2.json()).data;
+
+    // Verify atomic JSON file was actually written to RESILIFY_DATA_DIR
+    const dbFile = path.join(tempDir, 'workspace-db.json');
+    assert.ok(fs.existsSync(dbFile), 'Expected workspace-db.json to exist in RESILIFY_DATA_DIR');
+
+    // Clear in-memory cache to prove true disk persistence across cold restarts
+    localStore.resetCache();
+
+    // 4. Retrieve list, search/filter, get by ID, update status
+    const listRes = await fetch(`${base}/api/incidents?page=1&limit=10`, { headers: authHeader });
+    assert.equal(listRes.status, 200);
+    const listBody = await listRes.json();
+    assert.equal(listBody.pagination.total, 2);
+    assert.equal(listBody.data.length, 2);
+
+    const searchRes = await fetch(
+      `${base}/api/incidents?search=${encodeURIComponent(p1.serviceName)}`,
+      { headers: authHeader }
+    );
+    const searchBody = await searchRes.json();
+    assert.equal(searchBody.data.length, 1);
+    assert.equal(searchBody.data[0]._id, inc1._id);
+
+    const detailRes = await fetch(`${base}/api/incidents/${inc1._id}`, { headers: authHeader });
+    assert.equal(detailRes.status, 200);
+    const detailBody = await detailRes.json();
+    assert.equal(detailBody.data._id, inc1._id);
+    assert.ok(detailBody.data.proposedPatch.length > 0);
+
+    const patchStatusRes = await fetch(`${base}/api/incidents/${inc1._id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({ status: 'RESOLVED' }),
+    });
+    assert.equal(patchStatusRes.status, 200);
+    assert.equal((await patchStatusRes.json()).data.status, 'RESOLVED');
+
+    // 5. Telemetry aggregations (/api/metrics and /api/metrics/summary)
+    const metricsRes = await fetch(`${base}/api/metrics`);
+    assert.equal(metricsRes.status, 200);
+    const metrics = (await metricsRes.json()).metrics;
+    assert.equal(metrics.storageMode, 'local-file');
+    assert.equal(metrics.totalIncidents, 2);
+    assert.equal(metrics.resolvedIncidents, 1);
+    assert.equal(metrics.openIncidents, 1);
+    assert.equal(metrics.resolutionRateNumeric, 50);
+    assert.equal(metrics.sandboxVerifiedCount, 2);
+    assert.equal(metrics.sandboxVerificationRate, 100);
+    assert.equal(metrics.resolutionTrend.length, 7);
+    assert.ok(metrics.topServices.length >= 1);
+
+    const summaryRes = await fetch(`${base}/api/metrics/summary`, { headers: authHeader });
+    assert.equal(summaryRes.status, 200);
+    const summary = (await summaryRes.json()).data;
+    assert.equal(summary.total, 2);
+    assert.equal(summary.resolved, 1);
+    assert.equal(summary.resolutionRate, 50);
+
+    // 6. Delete works cleanly
+    const delRes = await fetch(`${base}/api/incidents/${inc2._id}`, {
+      method: 'DELETE',
+      headers: authHeader,
+    });
+    assert.equal(delRes.status, 200);
+    const afterDelList = await (await fetch(`${base}/api/incidents`, { headers: authHeader })).json();
+    assert.equal(afterDelList.pagination.total, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    localStore.resetCache();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    if (prevStorageMode === undefined) delete process.env.RESILIFY_STORAGE_MODE;
+    else process.env.RESILIFY_STORAGE_MODE = prevStorageMode;
+    if (prevDataDir === undefined) delete process.env.RESILIFY_DATA_DIR;
+    else process.env.RESILIFY_DATA_DIR = prevDataDir;
+    if (prevMongoUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = prevMongoUri;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
   }
 });

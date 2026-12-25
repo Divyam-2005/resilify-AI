@@ -1,0 +1,116 @@
+name: Release Desktop App (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish (e.g. v2.0.0). Defaults to v<desktop package version>.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    name: Build & Publish Windows x64 NSIS Installer
+    runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Resolve release tag & sync desktop version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = ""
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } elseif ("${{ inputs.release_tag }}" -ne "") {
+            $tag = "${{ inputs.release_tag }}"
+          } else {
+            $pkg = Get-Content -Raw -Path "desktop/package.json" | ConvertFrom-Json
+            $tag = "v$($pkg.version)"
+          }
+
+          $cleanVersion = $tag.TrimStart('v')
+          if ($cleanVersion -match '^\d+\.\d+\.\d+') {
+            npm --prefix desktop version $cleanVersion --no-git-tag-version --allow-same-version
+          }
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$cleanVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release tag: $tag (version $cleanVersion)"
+
+      - name: Install frontend dependencies
+        shell: pwsh
+        run: npm --prefix frontend ci
+
+      - name: Install backend dependencies
+        shell: pwsh
+        run: npm --prefix backend ci
+
+      - name: Install desktop dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path "desktop/package-lock.json") {
+            npm --prefix desktop ci
+          } else {
+            npm --prefix desktop install
+          }
+
+      - name: Verify backend unit tests
+        shell: pwsh
+        run: npm --prefix backend test
+
+      - name: Prepare self-contained desktop bundle
+        shell: pwsh
+        run: npm --prefix desktop run prepare:bundle
+
+      - name: Build Windows x64 NSIS installer
+        shell: pwsh
+        run: npm --prefix desktop run pack:win
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $installers = Get-ChildItem -Path "desktop/dist" -Filter "Resilify-AI-Setup-*.exe"
+          if (-not $installers) {
+            throw "No Resilify-AI-Setup-*.exe installer found in desktop/dist"
+          }
+          $lines = foreach ($file in $installers) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $lines | Out-File -FilePath "desktop/dist/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "desktop/dist/SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Resilify AI ${{ steps.version.outputs.tag }} (Windows Desktop)
+          generate_release_notes: true
+          body: |
+            ### Resilify AI Desktop Installer (Windows x64)
+
+            Zero-config local desktop app with built-in atomic JSON workspace persistence (`%APPDATA%\Resilify AI`), same-origin SSE streaming, and an embedded Node.js runtime for Stage 04 Sandbox Verification (no separate Node.js or MongoDB installation required).
+
+            - **Local Ollama & Cloud BYOK:** Requires local [Ollama](https://ollama.com) running on `http://localhost:11434` for offline local LLM runs, or switch to **Cloud** mode in the top bar with any BYOK API key (Groq, OpenAI, OpenRouter, or Gemini).
+            - **Unsigned Open-Source Build (Windows SmartScreen):** This installer is built directly from this open-source repository via GitHub Actions without a paid Authenticode certificate. If Windows Defender SmartScreen displays **"Windows protected your PC"**, click **More info → Run anyway**—or verify the attached `SHA256SUMS.txt` checksum / build from source.
+          files: |
+            desktop/dist/Resilify-AI-Setup-*.exe
+            desktop/dist/SHA256SUMS.txt

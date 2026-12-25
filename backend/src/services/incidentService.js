@@ -23,7 +23,8 @@ const { synthesizePatch } = require('../agents/patchAgent');
 const { runVerification } = require('./sandboxService');
 const { updateRunStage } = require('./pipelineRegistry');
 const { resolveDemoScenario } = require('../data/presets');
-const { isDBConnected } = require('../config/db');
+const { isDBConnected, isLocalStorageMode } = require('../config/db');
+const localStore = require('../storage/localStore');
 const Incident = require('../models/Incident');
 
 const abortableDelay = (ms, signal) =>
@@ -425,7 +426,16 @@ const runPipeline = async ({
     };
 
     let savedIncident;
-    if (isDBConnected() && userId) {
+    if (isLocalStorageMode() && userId) {
+      stageLatencies.persistenceMs = Math.max(1, Date.now() - t5);
+      stageLatencies.totalMs = Date.now() - pipelineStart;
+      savedIncident = await localStore.createIncident({
+        ...incidentPayload,
+        _id: idStr,
+        userId: String(userId),
+        stageLatencies,
+      });
+    } else if (isDBConnected() && userId) {
       savedIncident = await Incident.create(incidentPayload);
       stageLatencies.persistenceMs = Date.now() - t5;
       stageLatencies.totalMs = Date.now() - pipelineStart;
@@ -447,7 +457,11 @@ const runPipeline = async ({
     emit('stage:complete', {
       stage: currentStage,
       latencyMs: stageLatencies.persistenceMs,
-      data: { incidentId: idStr, persisted: Boolean(isDBConnected() && userId) },
+      data: {
+        incidentId: idStr,
+        persisted: Boolean((isLocalStorageMode() || isDBConnected()) && userId),
+        storageMode: isLocalStorageMode() ? 'local-file' : 'mongodb',
+      },
     });
 
     emit('pipeline:complete', {
