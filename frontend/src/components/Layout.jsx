@@ -11,6 +11,7 @@ import Navbar from "./Navbar";
 import MobileDrawer from "./MobileDrawer";
 import CommandPalette from "./CommandPalette";
 import ToastHost from "./ToastHost";
+import AiModeRipple from "./AiModeRipple";
 import { useAppStore } from "../store/useAppStore";
 
 export default function Layout({ children }) {
@@ -18,12 +19,14 @@ export default function Layout({ children }) {
   const mobileToggleRef = useRef(null);
 
   const initTheme = useAppStore((s) => s.initTheme);
+  const initAiMode = useAppStore((s) => s.initAiMode);
   const hydrateAuth = useAppStore((s) => s.hydrateAuth);
   const fetchSystemHealth = useAppStore((s) => s.fetchSystemHealth);
   const fetchPresets = useAppStore((s) => s.fetchPresets);
 
   useEffect(() => {
     initTheme();
+    initAiMode();
     hydrateAuth();
     fetchSystemHealth();
     fetchPresets();
@@ -35,7 +38,7 @@ export default function Layout({ children }) {
     }, 30000);
 
     return () => window.clearInterval(interval);
-  }, [initTheme, hydrateAuth, fetchSystemHealth, fetchPresets]);
+  }, [initTheme, initAiMode, hydrateAuth, fetchSystemHealth, fetchPresets]);
 
   const handleCloseMobile = useCallback(() => setMobileOpen(false), []);
   const handleToggleMobile = useCallback(() => setMobileOpen((v) => !v), []);
@@ -53,6 +56,7 @@ export default function Layout({ children }) {
         returnFocusRef={mobileToggleRef}
       />
       <CommandPalette />
+      <AiModeRipple />
       <ToastHost />
       <div className="flex-1 flex flex-col">{children}</div>
     </div>

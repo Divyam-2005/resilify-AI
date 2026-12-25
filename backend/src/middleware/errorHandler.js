@@ -6,6 +6,11 @@
 
 const AppError = require('../utils/AppError');
 
+const scrubSecrets = (value) =>
+  String(value || '')
+    .replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:gsk|sk-or-v1|sk-proj|sk|AIza)[A-Za-z0-9_\-]{8,}\b/g, '[REDACTED_KEY]');
+
 /**
  * 404 handler for unmatched routes.
  */
@@ -35,7 +40,7 @@ const errorHandler = (err, req, res, next) => {
     return res.status(err.statusCode).json({
       error: {
         code: err.code,
-        message: err.message,
+        message: scrubSecrets(err.message),
         details: err.details ?? null,
       },
     });
@@ -146,10 +151,10 @@ const errorHandler = (err, req, res, next) => {
   return res.status(statusCode).json({
     error: {
       code: (err && err.code) || 'INTERNAL_SERVER_ERROR',
-      message: (err && err.message) || 'Internal server error.',
+      message: scrubSecrets((err && err.message) || 'Internal server error.'),
       details:
         process.env.NODE_ENV === 'development' && err && err.stack
-          ? { stack: err.stack }
+          ? { stack: scrubSecrets(err.stack) }
           : null,
     },
   });

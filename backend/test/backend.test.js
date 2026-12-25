@@ -23,6 +23,9 @@ const {
   getCloudApiBaseUrl,
   getModelChain,
   resolveAiProvider,
+  resolveCloudPreset,
+  extractByokOverride,
+  sanitizeSecretText,
 } = require('../src/services/localAiService');
 const exportedServerApp = require('../src/server');
 const { INCIDENT_PRESETS } = require('../src/data/presets');
@@ -98,6 +101,62 @@ test('localAiService supports dual-mode Ollama + Cloud provider resolution and V
 test('server.js exports Express app cleanly for Vercel without starting listener on require', () => {
   assert.equal(typeof exportedServerApp, 'function');
   assert.equal(exportedServerApp.get('trust proxy'), 1);
+});
+
+test('BYOK preset allowlist rejects untrusted URLs/presets (SSRF protection) and honors valid presets', () => {
+  const groq = resolveCloudPreset('groq');
+  assert.equal(groq.baseUrl, 'https://api.groq.com/openai/v1');
+  const gemini = resolveCloudPreset('GEMINI');
+  assert.equal(gemini.baseUrl, 'https://generativelanguage.googleapis.com/v1beta/openai');
+
+  // SSRF / arbitrary host attempts must be rejected with 400 INVALID_PROVIDER_PRESET
+  for (const badPreset of [
+    'http://169.254.169.254/latest/meta-data',
+    'http://localhost:11434/v1',
+    'https://evil.example.com/v1',
+    'custom-proxy',
+  ]) {
+    assert.throws(
+      () => resolveCloudPreset(badPreset),
+      (err) => err.statusCode === 400 && err.code === 'INVALID_PROVIDER_PRESET'
+    );
+  }
+});
+
+test('per-request BYOK header override switches runtime to cloud without mutating env and scrubs keys', async () => {
+  const secretKey = 'gsk_super_secret_byok_test_99887766';
+  const prevApiKey = process.env.LLM_API_KEY;
+  delete process.env.LLM_API_KEY;
+
+  try {
+    const override = extractByokOverride({
+      headers: {
+        'x-llm-provider': 'cloud',
+        'x-llm-preset': 'openrouter',
+        'x-llm-model': 'meta-llama/llama-3.3-70b-instruct',
+        'x-llm-api-key': secretKey,
+      },
+    });
+
+    assert.equal(override.provider, 'cloud');
+    assert.equal(override.preset.baseUrl, 'https://openrouter.ai/api/v1');
+    assert.equal(override.model, 'meta-llama/llama-3.3-70b-instruct');
+
+    const resolved = await resolveAiProvider({ override, timeoutMs: 150 });
+    assert.equal(resolved.mode, 'cloud');
+    assert.equal(resolved.byok, true);
+    assert.equal(resolved.providerLabel, 'OpenRouter (BYOK)');
+    assert.equal(resolved.activeModel, 'meta-llama/llama-3.3-70b-instruct');
+    assert.equal(process.env.LLM_API_KEY, undefined);
+
+    // Ensure key never leaks through serialized resolved payload or sanitized error message
+    const serialized = JSON.stringify(resolved);
+    assert.equal(serialized.includes(secretKey), false);
+    const scrubbed = sanitizeSecretText(`Upstream failed with Authorization Bearer ${secretKey}`, secretKey);
+    assert.equal(scrubbed.includes(secretKey), false);
+  } finally {
+    if (prevApiKey !== undefined) process.env.LLM_API_KEY = prevApiKey;
+  }
 });
 
 test('parserAgent fallback preserves CRITICAL severity (no downgrade to HIGH)', () => {
@@ -238,7 +297,34 @@ test('Live HTTP server: /api/system/health, /api/incidents/presets, /api/metrics
         corsRes.headers.get('access-control-allow-origin'),
         'https://resilify-demo.vercel.app'
       );
+      // 6. POST /api/system/verify-cloud rejects SSRF presets & never leaks raw key in error payloads
+    const fakeSecret = 'sk-proj-NEVERLEAKTHISSECRET987654321';
+    const ssrfVerifyRes = await fetch(`${base}/api/system/verify-cloud`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-llm-preset': 'http://169.254.169.254/latest',
+        'x-llm-api-key': fakeSecret,
+      },
+      body: JSON.stringify({ preset: 'http://169.254.169.254/latest', model: 'x' }),
+    });
+    assert.equal(ssrfVerifyRes.status, 400);
+    const ssrfText = await ssrfVerifyRes.text();
+    assert.equal(ssrfText.includes(fakeSecret), false, 'Raw API key must never appear in error response');
+    const ssrfJson = JSON.parse(ssrfText);
+    assert.equal(ssrfJson.error.code, 'INVALID_PROVIDER_PRESET');
+
+    // 7. Health endpoint never leaks server LLM_API_KEY even when configured
+    const prevKey = process.env.LLM_API_KEY;
+    process.env.LLM_API_KEY = fakeSecret;
+    try {
+      const h2Text = await (await fetch(`${base}/api/system/health`)).text();
+      assert.equal(h2Text.includes(fakeSecret), false, 'Health endpoint must never expose LLM_API_KEY');
     } finally {
+      if (prevKey === undefined) delete process.env.LLM_API_KEY;
+      else process.env.LLM_API_KEY = prevKey;
+    }
+  } finally {
       if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGINS;
       else process.env.ALLOWED_ORIGINS = prevAllowed;
     }
@@ -282,6 +368,33 @@ test('Live HTTP server: /api/system/health, /api/incidents/presets, /api/metrics
     assert.equal(badLoginBody.error.code, 'VALIDATION_ERROR');
     assert.ok(Array.isArray(badLoginBody.error.details));
     assert.ok(badLoginBody.error.details.length >= 2);
+    // 6. POST /api/system/verify-cloud rejects SSRF presets & never leaks raw key in error payloads
+    const fakeSecret = 'sk-proj-NEVERLEAKTHISSECRET987654321';
+    const ssrfVerifyRes = await fetch(`${base}/api/system/verify-cloud`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-llm-preset': 'http://169.254.169.254/latest',
+        'x-llm-api-key': fakeSecret,
+      },
+      body: JSON.stringify({ preset: 'http://169.254.169.254/latest', model: 'x' }),
+    });
+    assert.equal(ssrfVerifyRes.status, 400);
+    const ssrfText = await ssrfVerifyRes.text();
+    assert.equal(ssrfText.includes(fakeSecret), false, 'Raw API key must never appear in error response');
+    const ssrfJson = JSON.parse(ssrfText);
+    assert.equal(ssrfJson.error.code, 'INVALID_PROVIDER_PRESET');
+
+    // 7. Health endpoint never leaks server LLM_API_KEY even when configured
+    const prevKey = process.env.LLM_API_KEY;
+    process.env.LLM_API_KEY = fakeSecret;
+    try {
+      const h2Text = await (await fetch(`${base}/api/system/health`)).text();
+      assert.equal(h2Text.includes(fakeSecret), false, 'Health endpoint must never expose LLM_API_KEY');
+    } finally {
+      if (prevKey === undefined) delete process.env.LLM_API_KEY;
+      else process.env.LLM_API_KEY = prevKey;
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

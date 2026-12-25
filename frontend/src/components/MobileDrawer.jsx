@@ -17,6 +17,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import ResilifyLogo from "./ResilifyLogo";
+import AiModeSwitch from "./AiModeSwitch";
 import { NAV_ITEMS } from "./Navbar";
 import { useAppStore } from "../store/useAppStore";
 
@@ -143,6 +144,14 @@ export default function MobileDrawer({ open, onClose, returnFocusRef }) {
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
+          {/* Mirrored Local <-> Cloud AI Mode Switch & BYOK Settings */}
+          <div className="rounded-xl border border-subtle bg-elevated/40 p-3">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-ink-secondary mb-2">
+              AI Mode &amp; BYOK
+            </p>
+            <AiModeSwitch inline onActionDone={onClose} />
+          </div>
+
           <button
             type="button"
             onClick={handleOpenSearch}

@@ -33,6 +33,7 @@ out vec4 fragColor;
 uniform vec2 uResolution;
 uniform float uTime;
 uniform float uThemeMix;       // 0.0 = Dark (#07090F), 1.0 = Light (#EEF2F6)
+uniform float uAiModeMix;      // 0.0 = Local (emerald/cyan), 1.0 = Cloud (violet/indigo)
 uniform vec2 uMouse;           // Aspect-corrected centered coords
 uniform float uMouseActive;    // 0.0 -> 1.0 pointer engagement
 uniform float uRipple;         // Touch ripple phase (0..1)
@@ -125,11 +126,17 @@ void main() {
 
   // ── DARK MODE (#07090F): Additive / Screen Volumetric Bloom ───────────────
   vec3 darkCanvas = vec3(0.02745, 0.03529, 0.05882);   // #07090F
-  vec3 mistIndigo = vec3(0.48235, 0.58824, 0.90980);   // #7B96E8
-  vec3 eucCyan    = vec3(0.36863, 0.76863, 0.71373);   // #5EC4B6
-  vec3 pearlCore  = vec3(0.94902, 0.96863, 1.00000);   // #F2F7FF
+  // Local (cool emerald / arctic-cyan) <-> Cloud (luminous violet / electric-indigo)
+  vec3 darkLocalA = vec3(0.45098, 0.61961, 0.89020);   // Mist-indigo-cyan
+  vec3 darkLocalB = vec3(0.36863, 0.76863, 0.71373);   // #5EC4B6 Arctic-cyan / emerald
+  vec3 darkCloudA = vec3(0.60784, 0.48235, 0.96863);   // #9B7BF7 Luminous violet
+  vec3 darkCloudB = vec3(0.42353, 0.54902, 0.97255);   // #6C8CF8 Electric-indigo
 
-  vec3 darkAura = mix(mistIndigo, eucCyan, spectralMix);
+  vec3 darkColorA = mix(darkLocalA, darkCloudA, uAiModeMix);
+  vec3 darkColorB = mix(darkLocalB, darkCloudB, uAiModeMix);
+  vec3 pearlCore  = mix(vec3(0.94902, 0.98039, 0.98824), vec3(0.96078, 0.94902, 1.00000), uAiModeMix);
+
+  vec3 darkAura = mix(darkColorA, darkColorB, spectralMix);
   vec3 darkBloom =
     darkAura * (outerMist * 0.25 + velvetAura * 0.48 + rippleGlow) +
     mix(darkAura, pearlCore, 0.54) * innerRim * (0.48 + specular * 0.32 + uMode.w * 0.14) +
@@ -140,12 +147,19 @@ void main() {
   vec3 darkCol = darkCanvas + darkBloom / (1.0 + darkBloom * 0.30);
 
   // ── LIGHT MODE (#EEF2F6): Translucent Atmospheric Refraction & Depth ──────
-  vec3 lightCanvas    = vec3(0.93333, 0.94902, 0.96471); // #EEF2F6
-  vec3 mineralIndigo  = vec3(0.24706, 0.35686, 0.70980); // #3F5BB5
-  vec3 deepEucalyptus = vec3(0.12157, 0.49020, 0.43137); // #1F7D6E
-  vec3 slateEdge      = vec3(0.17647, 0.27059, 0.47843); // #2D457A
+  vec3 lightCanvas     = vec3(0.93333, 0.94902, 0.96471); // #EEF2F6
+  vec3 lightLocalA     = vec3(0.24706, 0.35686, 0.70980); // #3F5BB5 Mineral indigo
+  vec3 lightLocalB     = vec3(0.09412, 0.47843, 0.42745); // #187A6D Deep eucalyptus
+  vec3 lightLocalEdge  = vec3(0.16471, 0.27059, 0.46667); // #2A4577 Slate edge
+  vec3 lightCloudA     = vec3(0.36863, 0.27451, 0.76863); // #5E46C4 Deep violet
+  vec3 lightCloudB     = vec3(0.24706, 0.35686, 0.76863); // #3F5BC4 Electric mineral indigo
+  vec3 lightCloudEdge  = vec3(0.20392, 0.17255, 0.43922); // #342C70 Deep indigo-violet edge
 
-  vec3 lightAura = mix(mineralIndigo, deepEucalyptus, spectralMix);
+  vec3 lightColorA = mix(lightLocalA, lightCloudA, uAiModeMix);
+  vec3 lightColorB = mix(lightLocalB, lightCloudB, uAiModeMix);
+  vec3 slateEdge   = mix(lightLocalEdge, lightCloudEdge, uAiModeMix);
+
+  vec3 lightAura = mix(lightColorA, lightColorB, spectralMix);
   vec3 lightCol = lightCanvas;
 
   // Whisper-soft cursor atmospheric tint
@@ -248,6 +262,7 @@ function initWebGL2(canvas) {
     uResolution: gl.getUniformLocation(program, "uResolution"),
     uTime: gl.getUniformLocation(program, "uTime"),
     uThemeMix: gl.getUniformLocation(program, "uThemeMix"),
+    uAiModeMix: gl.getUniformLocation(program, "uAiModeMix"),
     uMouse: gl.getUniformLocation(program, "uMouse"),
     uMouseActive: gl.getUniformLocation(program, "uMouseActive"),
     uRipple: gl.getUniformLocation(program, "uRipple"),
@@ -284,6 +299,7 @@ function drawCanvas2DFallback(ctx, width, height, state) {
       : Math.min(width, height) * 0.365;
 
   const isLight = state.themeMix > 0.5;
+  const isCloud = state.aiModeMix > 0.5;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = isLight ? "#EEF2F6" : "#07090F";
   ctx.fillRect(0, 0, width, height);
@@ -296,7 +312,11 @@ function drawCanvas2DFallback(ctx, width, height, state) {
     ambGrad.addColorStop(
       0,
       isLight
-        ? `rgba(63, 91, 181, ${0.06 * state.mouseActive})`
+        ? isCloud
+          ? `rgba(88, 71, 194, ${0.06 * state.mouseActive})`
+          : `rgba(63, 91, 181, ${0.06 * state.mouseActive})`
+        : isCloud
+        ? `rgba(155, 123, 247, ${0.09 * state.mouseActive})`
         : `rgba(123, 150, 232, ${0.08 * state.mouseActive})`
     );
     ambGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
@@ -315,13 +335,13 @@ function drawCanvas2DFallback(ctx, width, height, state) {
   );
   if (isLight) {
     auraGrad.addColorStop(0, "rgba(238, 242, 246, 0)");
-    auraGrad.addColorStop(0.45, "rgba(63, 91, 181, 0.24)");
-    auraGrad.addColorStop(0.62, "rgba(31, 125, 110, 0.16)");
+    auraGrad.addColorStop(0.45, isCloud ? "rgba(94, 70, 196, 0.25)" : "rgba(63, 91, 181, 0.24)");
+    auraGrad.addColorStop(0.62, isCloud ? "rgba(63, 91, 196, 0.16)" : "rgba(24, 122, 109, 0.16)");
     auraGrad.addColorStop(1, "rgba(238, 242, 246, 0)");
   } else {
     auraGrad.addColorStop(0, "rgba(7, 9, 15, 0)");
-    auraGrad.addColorStop(0.46, "rgba(123, 150, 232, 0.38)");
-    auraGrad.addColorStop(0.64, "rgba(94, 196, 182, 0.24)");
+    auraGrad.addColorStop(0.46, isCloud ? "rgba(155, 123, 247, 0.40)" : "rgba(123, 150, 232, 0.38)");
+    auraGrad.addColorStop(0.64, isCloud ? "rgba(108, 140, 248, 0.26)" : "rgba(94, 196, 182, 0.24)");
     auraGrad.addColorStop(1, "rgba(7, 9, 15, 0)");
   }
   ctx.fillStyle = auraGrad;
@@ -359,13 +379,13 @@ function drawCanvas2DFallback(ctx, width, height, state) {
     cy + baseRadius
   );
   if (isLight) {
-    strokeGrad.addColorStop(0, "rgba(45, 69, 122, 0.82)");
-    strokeGrad.addColorStop(0.5, "rgba(63, 91, 181, 0.72)");
-    strokeGrad.addColorStop(1, "rgba(31, 125, 110, 0.78)");
+    strokeGrad.addColorStop(0, isCloud ? "rgba(52, 44, 112, 0.84)" : "rgba(45, 69, 122, 0.82)");
+    strokeGrad.addColorStop(0.5, isCloud ? "rgba(94, 70, 196, 0.76)" : "rgba(63, 91, 181, 0.72)");
+    strokeGrad.addColorStop(1, isCloud ? "rgba(63, 91, 196, 0.78)" : "rgba(31, 125, 110, 0.78)");
   } else {
-    strokeGrad.addColorStop(0, "rgba(242, 247, 255, 0.92)");
-    strokeGrad.addColorStop(0.5, "rgba(123, 150, 232, 0.85)");
-    strokeGrad.addColorStop(1, "rgba(94, 196, 182, 0.88)");
+    strokeGrad.addColorStop(0, isCloud ? "rgba(245, 242, 255, 0.94)" : "rgba(242, 247, 255, 0.92)");
+    strokeGrad.addColorStop(0.5, isCloud ? "rgba(155, 123, 247, 0.88)" : "rgba(123, 150, 232, 0.85)");
+    strokeGrad.addColorStop(1, isCloud ? "rgba(108, 140, 248, 0.88)" : "rgba(94, 196, 182, 0.88)");
   }
 
   ctx.lineWidth = state.variant === "hero" ? 2.2 : 1.8;
@@ -399,6 +419,13 @@ export default function LuminousHalo({
       return useAppStore.getState().theme === "light" ? 1 : 0;
     };
 
+    const readDomAiMode = () => {
+      const domAi = document.documentElement.getAttribute("data-ai-mode");
+      if (domAi === "cloud") return 1;
+      if (domAi === "local") return 0;
+      return useAppStore.getState().aiMode === "cloud" ? 1 : 0;
+    };
+
     const reducedMotionQuery = window.matchMedia
       ? window.matchMedia("(prefers-reduced-motion: reduce)")
       : null;
@@ -407,6 +434,8 @@ export default function LuminousHalo({
       time: 0,
       themeMix: readDomTheme(),
       targetTheme: readDomTheme(),
+      aiModeMix: readDomAiMode(),
+      targetAiMode: readDomAiMode(),
       targetX: 0,
       targetY: 0,
       curX: 0,
@@ -423,18 +452,20 @@ export default function LuminousHalo({
       variant: variantRef.current,
     };
 
-    // Subscribe to Zustand theme changes without causing React re-renders
+    // Subscribe to Zustand theme & aiMode changes without causing React re-renders
     const unsubscribeStore = useAppStore.subscribe((storeState) => {
       state.targetTheme = storeState.theme === "light" ? 1 : 0;
+      state.targetAiMode = storeState.aiMode === "cloud" ? 1 : 0;
     });
 
-    // Also observe `<html data-theme>` directly as belt-and-suspenders sync
+    // Also observe `<html data-theme>` and `<html data-ai-mode>` directly
     const htmlObserver = new MutationObserver(() => {
       state.targetTheme = readDomTheme();
+      state.targetAiMode = readDomAiMode();
     });
     htmlObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      attributeFilter: ["data-theme", "data-ai-mode"],
     });
 
     const onReducedMotionChange = (e) => {
@@ -546,6 +577,10 @@ export default function LuminousHalo({
       // Smoothly interpolate Dark <-> Light theme mix without remounting
       state.themeMix += (state.targetTheme - state.themeMix) * Math.min(1, dt * 6.5);
 
+      // Smoothly interpolate Local (emerald/cyan) <-> Cloud (violet/indigo) over ~600ms
+      const aiLerp = state.reducedMotion ? 1 : 1 - Math.exp(-dt * 5.2);
+      state.aiModeMix += (state.targetAiMode - state.aiModeMix) * aiLerp;
+
       // Smoothly interpolate operational mode parameters
       const targetMode = MODE_PARAMS[modeRef.current] || MODE_PARAMS.idle;
       for (let i = 0; i < 4; i += 1) {
@@ -586,6 +621,7 @@ export default function LuminousHalo({
         gl.uniform2f(uniforms.uResolution, width, height);
         gl.uniform1f(uniforms.uTime, state.time);
         gl.uniform1f(uniforms.uThemeMix, state.themeMix);
+        gl.uniform1f(uniforms.uAiModeMix, state.aiModeMix);
         gl.uniform2f(uniforms.uMouse, state.curX, state.curY);
         gl.uniform1f(uniforms.uMouseActive, state.mouseActive);
         gl.uniform1f(uniforms.uRipple, state.ripple);

@@ -1,16 +1,22 @@
 /**
- * Resilify AI - System Health & Dual-Mode AI Discovery Controller
- * GET /api/system/health
+ * Resilify AI - System Health, Dual-Mode Discovery & BYOK Cloud Key Verification
+ * GET  /api/system/health
+ * POST /api/system/verify-cloud
  */
 'use strict';
 
 const { connectDB, isDBConnected, getMongoHealth } = require('../config/db');
-const { resolveAiProvider } = require('../services/localAiService');
+const {
+  resolveAiProvider,
+  verifyCloudCredentials,
+  CLOUD_PROVIDER_PRESETS,
+  createAbortError,
+} = require('../services/localAiService');
 const { getActiveRunCount } = require('../services/pipelineRegistry');
+const AppError = require('../utils/AppError');
 
 const getSystemHealth = async (req, res, next) => {
   try {
-    // On cold Vercel invocations, lazily establish cached Atlas connection before probing
     if (!isDBConnected() && (process.env.MONGODB_URI || process.env.MONGO_URI)) {
       await connectDB();
     }
@@ -40,11 +46,66 @@ const getSystemHealth = async (req, res, next) => {
       },
       mongodb,
       ollama: aiRuntime.ollama,
-      cloud: aiRuntime.cloud,
+      cloud: {
+        configured: aiRuntime.cloud.configured,
+        providerLabel: aiRuntime.cloud.providerLabel,
+        baseUrl: aiRuntime.cloud.baseUrl,
+        model: aiRuntime.cloud.model,
+        presets: Object.values(CLOUD_PROVIDER_PRESETS).map(({ id, label, defaultModel }) => ({
+          id,
+          label,
+          defaultModel,
+        })),
+      },
     });
   } catch (err) {
     return next(err);
   }
 };
 
-module.exports = { getSystemHealth };
+/**
+ * POST /api/system/verify-cloud
+ * Verifies a user-supplied BYOK API key against the hardcoded HTTPS allowlist.
+ * Never logs, persists, or echoes the raw key.
+ */
+const verifyCloudKey = async (req, res, next) => {
+  const controller = new AbortController();
+  const onDisconnect = () => {
+    if (!res.writableEnded && !controller.signal.aborted) {
+      controller.abort(createAbortError('Client disconnected during cloud verification'));
+    }
+  };
+  req.on('aborted', onDisconnect);
+  res.on('close', onDisconnect);
+
+  try {
+    const preset = String(req.headers['x-llm-preset'] || req.body?.preset || '').trim();
+    const model = String(req.headers['x-llm-model'] || req.body?.model || '').trim();
+    const apiKey = String(req.headers['x-llm-api-key'] || '').trim();
+
+    if (!preset) {
+      return next(new AppError('Provider preset is required.', 400, 'INVALID_PROVIDER_PRESET'));
+    }
+    if (!apiKey) {
+      return next(
+        new AppError('x-llm-api-key header is required for cloud verification.', 400, 'MISSING_API_KEY')
+      );
+    }
+
+    const result = await verifyCloudCredentials({
+      presetName: preset,
+      model,
+      apiKey,
+      signal: controller.signal,
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  } finally {
+    req.off('aborted', onDisconnect);
+    res.off('close', onDisconnect);
+  }
+};
+
+module.exports = { getSystemHealth, verifyCloudKey };

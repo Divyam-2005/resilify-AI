@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { Sun, Moon, Search, Menu, X, Cpu, Cloud, Sparkles, Database } from "lucide-react";
 import ResilifyLogo from "./ResilifyLogo";
+import AiModeSwitch from "./AiModeSwitch";
 import { useAppStore } from "../store/useAppStore";
 
 export const NAV_ITEMS = [
@@ -238,8 +239,12 @@ export default function Navbar({ mobileOpen, onToggleMobile, mobileToggleRef }) 
           </nav>
         </div>
 
-        {/* Right Zone: Borderless Icons + Frosted Glass Pill + Monochrome Contrast Pill */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
+        {/* Right Zone: Local/Cloud Switch + Borderless Icons + Glass & Contrast Pills */}
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+          <div className="hidden md:flex items-center mr-0.5">
+            <AiModeSwitch />
+          </div>
+
           <button
             type="button"
             onClick={openCommandPalette}

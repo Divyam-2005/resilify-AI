@@ -59,6 +59,17 @@ app.use(
       );
     },
     credentials: true,
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Accept',
+      'x-webhook-secret',
+      'x-user-id',
+      'x-llm-provider',
+      'x-llm-preset',
+      'x-llm-model',
+      'x-llm-api-key',
+    ],
     exposedHeaders: ['X-Incident-Id'],
   })
 );

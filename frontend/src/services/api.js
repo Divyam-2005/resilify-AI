@@ -144,7 +144,15 @@ const createNormalizedError = (normalized) => {
 
 // ─── Axios Client Instance ────────────────────────────────────────────────────
 
-const PUBLIC_PATHS = ["/system/health", "/metrics", "/incidents/presets", "/auth/login", "/auth/register", "/health"];
+const PUBLIC_PATHS = [
+  "/system/health",
+  "/system/verify-cloud",
+  "/metrics",
+  "/incidents/presets",
+  "/auth/login",
+  "/auth/register",
+  "/health",
+];
 
 const isPublicEndpoint = (url = "") =>
   PUBLIC_PATHS.some((path) => url === path || url.startsWith(`${path}?`));
@@ -193,6 +201,43 @@ export const getSystemHealth = async () => {
   return data;
 };
 
+/**
+ * Verifies a session-only BYOK Cloud API key via POST /api/system/verify-cloud.
+ * Sends credentials strictly in headers/POST body — never URL query params.
+ */
+export const verifyCloudCredentialsApi = async ({ preset, model, apiKey }) => {
+  const { data } = await api.post(
+    "/system/verify-cloud",
+    { preset, model },
+    {
+      timeout: 10000,
+      headers: {
+        "x-llm-preset": preset,
+        ...(model ? { "x-llm-model": model } : {}),
+        "x-llm-api-key": apiKey,
+      },
+    }
+  );
+  return data;
+};
+
+/**
+ * Builds per-request BYOK / AI-mode override headers cleanly (in memory only).
+ */
+export const buildAiModeHeaders = ({ aiMode, cloudPreset, cloudModel, cloudApiKey, model } = {}) => {
+  const headers = {};
+  if (aiMode === "cloud") {
+    headers["x-llm-provider"] = "cloud";
+    if (cloudPreset) headers["x-llm-preset"] = cloudPreset;
+    if (model || cloudModel) headers["x-llm-model"] = model || cloudModel;
+    if (cloudApiKey) headers["x-llm-api-key"] = cloudApiKey;
+  } else if (aiMode === "local") {
+    headers["x-llm-provider"] = "local";
+    if (model) headers["x-llm-model"] = model;
+  }
+  return headers;
+};
+
 export const getIncidentPresets = async () => {
   const { data } = await api.get("/incidents/presets");
   return data;
@@ -206,12 +251,14 @@ export const getIncidentPresets = async () => {
  * @param {object} payload - `{ rawLog, serviceName, model?, demoMode?, runSandbox? }`
  * @param {object} handlers - `{ onIncidentId, onStageStart, onToken, onStageComplete, onSandboxStdout, onSandboxResult, onPipelineComplete, onPipelineError, onEvent }`
  * @param {AbortSignal} [signal]
+ * @param {object} [extraHeaders] - Optional per-request BYOK headers (`x-llm-*`)
  */
-export const streamAnalyzeIncident = async (payload, handlers = {}, signal) => {
+export const streamAnalyzeIncident = async (payload, handlers = {}, signal, extraHeaders = {}) => {
   const token = getStoredToken();
   const headers = {
     "Content-Type": "application/json",
     Accept: "text/event-stream",
+    ...extraHeaders,
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -388,8 +435,11 @@ export const getIncidentById = async (id) => {
   return data;
 };
 
-export const analyzeIncident = async (payload) => {
-  const { data } = await api.post("/incidents/analyze", payload, { timeout: 180000 });
+export const analyzeIncident = async (payload, extraHeaders = {}) => {
+  const { data } = await api.post("/incidents/analyze", payload, {
+    timeout: 180000,
+    headers: extraHeaders,
+  });
   return data;
 };
 

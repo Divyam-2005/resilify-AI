@@ -89,7 +89,7 @@ Guidelines:
 const analyzeRootCause = async (
   parsedData,
   rawLog,
-  { llmOnline = true, provider = 'ollama', model, signal } = {}
+  { llmOnline = true, provider = 'ollama', model, override = null, signal } = {}
 ) => {
   if (llmOnline) {
     try {
@@ -111,6 +111,7 @@ Perform root cause analysis and return ONLY valid JSON.`;
         schemaHint: RCA_SCHEMA_HINT,
         model,
         provider,
+        override,
         maxTokens: 450,
         temperature: 0.1,
         signal,

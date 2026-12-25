@@ -187,6 +187,7 @@ const synthesizePatch = async ({
   llmOnline = true,
   provider = 'ollama',
   model,
+  override = null,
   onDelta,
   signal,
 }) => {
@@ -208,6 +209,7 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
         userPrompt,
         model,
         provider,
+        override,
         maxTokens: 1024,
         temperature: 0.2,
         onDelta,
@@ -240,6 +242,7 @@ Synthesize originalCode, proposedPatch, and verificationCommands as strict JSON.
         schemaHint: PATCH_SCHEMA_HINT,
         model: streamed.modelUsed,
         provider,
+        override,
         maxTokens: 1024,
         signal,
       });

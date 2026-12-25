@@ -18,6 +18,7 @@ import {
   Sparkles,
   Cpu,
   Cloud,
+  KeyRound,
   ArrowUpRight,
   Lightbulb,
   Code2,
@@ -31,9 +32,10 @@ import {
   streamAnalyzeIncident,
   cancelIncidentRun,
   verifyIncidentPatch,
+  buildAiModeHeaders,
   getStoredToken,
 } from "../services/api";
-import { useAppStore } from "../store/useAppStore";
+import { CLOUD_PRESETS, maskApiKey, useAppStore } from "../store/useAppStore";
 import LuminousHalo from "../components/LuminousHalo";
 import PipelineStepper, { PIPELINE_STAGE_DEFS } from "../components/PipelineStepper";
 import CodeDiffViewer from "../components/CodeDiffViewer";
@@ -207,6 +209,11 @@ export default function ConsolePage() {
   const clearPendingPreset = useAppStore((s) => s.clearPendingPreset);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
+  const aiMode = useAppStore((s) => s.aiMode);
+  const cloudPreset = useAppStore((s) => s.cloudPreset);
+  const cloudModel = useAppStore((s) => s.cloudModel);
+  const cloudApiKey = useAppStore((s) => s.cloudApiKey);
+  const openCloudPopover = useAppStore((s) => s.openCloudPopover);
   const systemHealth = useAppStore((s) => s.systemHealth);
   const setActivePipelineRunning = useAppStore((s) => s.setActivePipelineRunning);
   const setLastIncident = useAppStore((s) => s.setLastIncident);
@@ -235,16 +242,33 @@ export default function ConsolePage() {
   const [verificationCmds, setVerificationCmds] = useState([]);
   const [completedIncident, setCompletedIncident] = useState(null);
 
-  // Active AI runtime mode (`ollama` | `cloud` | `demo`) from GET /api/system/health
-  const runtime = systemHealth?.runtime || {};
-  const runtimeMode = runtime.mode || (systemHealth?.ollama?.connected ? "ollama" : "loading");
+  // Active AI runtime mode combining Navbar Local/Cloud switch + BYOK + server health
+  const hasSessionByok = Boolean(cloudApiKey);
+  const serverCloudConfigured = Boolean(systemHealth?.cloud?.configured);
+  const ollamaConnected = Boolean(systemHealth?.ollama?.connected);
+
+  const effectiveRuntimeMode =
+    aiMode === "cloud"
+      ? hasSessionByok || serverCloudConfigured
+        ? "cloud"
+        : "demo"
+      : ollamaConnected
+      ? "ollama"
+      : "demo";
+
+  const presetLabel =
+    CLOUD_PRESETS.find((p) => p.id === cloudPreset)?.label ||
+    systemHealth?.cloud?.providerLabel ||
+    "Cloud LLM";
+
   const providerLabel =
-    runtime.providerLabel ||
-    (runtimeMode === "cloud"
-      ? systemHealth?.cloud?.providerLabel || "Cloud LLM"
-      : runtimeMode === "ollama"
+    effectiveRuntimeMode === "cloud"
+      ? hasSessionByok
+        ? `${presetLabel} · ${maskApiKey(cloudApiKey)}`
+        : systemHealth?.cloud?.providerLabel || "Cloud LLM"
+      : effectiveRuntimeMode === "ollama"
       ? "Local Ollama"
-      : "Demo Simulator");
+      : "Demo Simulator";
 
   // Deduplicated model dropdown options scoped to the active provider
   const modelOptions = useMemo(() => {
@@ -252,9 +276,10 @@ export default function ConsolePage() {
     const cloud = systemHealth?.cloud || {};
     const names = new Set();
 
-    if (runtimeMode === "cloud") {
-      if (runtime.activeModel) names.add(runtime.activeModel);
+    if (aiMode === "cloud") {
+      if (cloudModel) names.add(cloudModel);
       if (cloud.model) names.add(cloud.model);
+      CLOUD_PRESETS.forEach((p) => names.add(p.defaultModel));
     } else {
       if (Array.isArray(ollama.models)) {
         ollama.models.forEach((m) => {
@@ -264,17 +289,16 @@ export default function ConsolePage() {
       }
       if (ollama.configuredModel) names.add(ollama.configuredModel);
       if (ollama.fallbackModel) names.add(ollama.fallbackModel);
-      if (cloud.configured && cloud.model) names.add(cloud.model);
     }
 
     if (selectedModel && selectedModel !== "demo-simulator") names.add(selectedModel);
     return Array.from(names);
-  }, [systemHealth, runtimeMode, runtime.activeModel, selectedModel]);
+  }, [systemHealth, aiMode, cloudModel, selectedModel]);
 
   const noLiveLlmAvailable =
-    systemHealth?.status !== "loading" && runtimeMode === "demo";
+    systemHealth?.status !== "loading" && effectiveRuntimeMode === "demo";
 
-  // Auto-suggest Demo Mode ONLY when neither Local Ollama nor Cloud LLM is available
+  // Auto-suggest Demo Mode ONLY when selected mode has no live local/cloud engine ready
   useEffect(() => {
     if (noLiveLlmAvailable && !userToggledDemoRef.current) {
       setDemoMode(true);
@@ -288,12 +312,12 @@ export default function ConsolePage() {
         });
       }
     } else if (
-      (runtimeMode === "ollama" || runtimeMode === "cloud") &&
+      (effectiveRuntimeMode === "ollama" || effectiveRuntimeMode === "cloud") &&
       !userToggledDemoRef.current
     ) {
       setDemoMode(false);
     }
-  }, [noLiveLlmAvailable, runtimeMode, demoNoticeShown, markDemoNoticeShown, addToast]);
+  }, [noLiveLlmAvailable, effectiveRuntimeMode, demoNoticeShown, markDemoNoticeShown, addToast]);
 
   // Fetch presets if not already hydrated
   useEffect(() => {
@@ -396,6 +420,14 @@ export default function ConsolePage() {
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+
+    const byokHeaders = buildAiModeHeaders({
+      aiMode,
+      cloudPreset,
+      cloudModel,
+      cloudApiKey,
+      model: selectedModel || undefined,
+    });
 
     try {
       await streamAnalyzeIncident(
@@ -505,7 +537,8 @@ export default function ConsolePage() {
             }
           },
         },
-        controller.signal
+        controller.signal,
+        byokHeaders
       );
     } catch (err) {
       if (err?.name !== "AbortError" && err?.code !== "REQUEST_ABORTED") {
@@ -615,13 +648,19 @@ export default function ConsolePage() {
                 <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-subtle bg-elevated/70 text-ink-secondary">
                   {orbMode}
                 </span>
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full border border-subtle bg-elevated/55 text-ink-secondary">
-                  {demoMode || runtimeMode === "demo" ? (
-                    <Sparkles className="w-3 h-3 text-accent-primary" />
-                  ) : runtimeMode === "cloud" ? (
-                    <Cloud className="w-3 h-3 text-accent-secondary" />
+                <span
+                  style={{
+                    borderColor: "var(--ai-border-tint)",
+                    backgroundColor: "var(--ai-accent-soft)",
+                  }}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] px-2 py-0.5 rounded-full border text-ink-primary"
+                >
+                  {demoMode || effectiveRuntimeMode === "demo" ? (
+                    <Sparkles className="w-3 h-3" style={{ color: "var(--ai-accent)" }} />
+                  ) : effectiveRuntimeMode === "cloud" ? (
+                    <Cloud className="w-3 h-3" style={{ color: "var(--ai-accent)" }} />
                   ) : (
-                    <Cpu className="w-3 h-3 text-accent-primary" />
+                    <Cpu className="w-3 h-3" style={{ color: "var(--ai-accent)" }} />
                   )}
                   {demoMode ? "Demo Mode" : providerLabel}
                 </span>
@@ -634,10 +673,10 @@ export default function ConsolePage() {
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Dynamic Provider Model Selector */}
             <div className="relative inline-flex items-center">
-              {runtimeMode === "cloud" ? (
-                <Cloud className="w-3.5 h-3.5 text-accent-secondary absolute left-3 pointer-events-none" />
+              {aiMode === "cloud" ? (
+                <Cloud className="w-3.5 h-3.5 absolute left-3 pointer-events-none" style={{ color: "var(--ai-accent)" }} />
               ) : (
-                <Cpu className="w-3.5 h-3.5 text-accent-secondary absolute left-3 pointer-events-none" />
+                <Cpu className="w-3.5 h-3.5 absolute left-3 pointer-events-none" style={{ color: "var(--ai-accent)" }} />
               )}
               <select
                 aria-label="Active AI model"
@@ -654,6 +693,21 @@ export default function ConsolePage() {
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-ink-secondary absolute right-2.5 pointer-events-none" />
             </div>
+
+            {aiMode === "cloud" && !hasSessionByok && !serverCloudConfigured && (
+              <button
+                type="button"
+                onClick={openCloudPopover}
+                className="h-9 px-3 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 text-ink-primary transition-colors"
+                style={{
+                  borderColor: "var(--ai-border-tint)",
+                  backgroundColor: "var(--ai-accent-soft)",
+                }}
+              >
+                <KeyRound className="w-3.5 h-3.5" style={{ color: "var(--ai-accent)" }} />
+                Add Cloud Key
+              </button>
+            )}
 
             {/* Load Sample Crash Dropdown */}
             <div className="relative inline-flex items-center">

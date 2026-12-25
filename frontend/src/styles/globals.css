@@ -25,6 +25,13 @@
   --status-error: #E08686;
   --glass-bg: rgba(7, 9, 15, 0.72);
 
+  /* AI Mode Vibe Tokens (default: local — cool emerald / arctic-cyan) */
+  --ai-accent: #5EC4B6;
+  --ai-accent-rgb: 94 196 182;
+  --ai-accent-soft: rgba(94, 196, 182, 0.14);
+  --ai-border-tint: rgba(94, 196, 182, 0.28);
+  --ai-glow: rgba(94, 196, 182, 0.22);
+
   /* Monochrome high-contrast CTA & frosted glass pill tokens */
   --contrast-bg: #F1F5F9;
   --contrast-text: #090D14;
@@ -87,6 +94,13 @@
   --status-error: #C25959;
   --glass-bg: rgba(238, 242, 246, 0.78);
 
+  /* AI Mode Vibe Tokens (Light default: local — calm deep eucalyptus) */
+  --ai-accent: #187A6D;
+  --ai-accent-rgb: 24 122 109;
+  --ai-accent-soft: rgba(24, 122, 109, 0.11);
+  --ai-border-tint: rgba(24, 122, 109, 0.28);
+  --ai-glow: rgba(24, 122, 109, 0.16);
+
   /* Monochrome high-contrast CTA & frosted glass pill tokens */
   --contrast-bg: #0F172A;
   --contrast-text: #F8FAFC;
@@ -131,6 +145,63 @@
   --prism-operator: #475569;
   --prism-class: #1B6478;
   --prism-property: #2D457A;
+}
+
+/* ---- Dual-Mode AI Vibe Shifts (Local emerald/cyan <-> Cloud violet/indigo) ---- */
+[data-theme="dark"][data-ai-mode="cloud"],
+:root[data-ai-mode="cloud"] {
+  --ai-accent: #9582F6;
+  --ai-accent-rgb: 149 130 246;
+  --ai-accent-soft: rgba(149, 130, 246, 0.15);
+  --ai-border-tint: rgba(149, 130, 246, 0.30);
+  --ai-glow: rgba(149, 130, 246, 0.24);
+  --spotlight-surface: rgba(149, 130, 246, 0.11);
+  --spotlight-surface-secondary: rgba(111, 140, 245, 0.07);
+  --spotlight-border: rgba(149, 130, 246, 0.44);
+  --spotlight-border-secondary: rgba(111, 140, 245, 0.34);
+}
+
+[data-theme="light"][data-ai-mode="cloud"] {
+  --ai-accent: #5847C2;
+  --ai-accent-rgb: 88 71 194;
+  --ai-accent-soft: rgba(88, 71, 194, 0.11);
+  --ai-border-tint: rgba(88, 71, 194, 0.28);
+  --ai-glow: rgba(88, 71, 194, 0.16);
+  --spotlight-surface: rgba(88, 71, 194, 0.09);
+  --spotlight-surface-secondary: rgba(63, 91, 181, 0.06);
+  --spotlight-border: rgba(88, 71, 194, 0.42);
+  --spotlight-border-secondary: rgba(63, 91, 181, 0.34);
+}
+
+/* ---- GPU-Composited Radial Mode-Switch Ripple ---- */
+@keyframes aiRippleSweep {
+  0% {
+    clip-path: circle(0px at var(--ripple-x, 50%) var(--ripple-y, 32px));
+    opacity: 0.72;
+  }
+  58% {
+    opacity: 0.34;
+  }
+  100% {
+    clip-path: circle(var(--ripple-r, 140vmax) at var(--ripple-x, 50%) var(--ripple-y, 32px));
+    opacity: 0;
+  }
+}
+
+.ai-mode-ripple {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+  will-change: clip-path, opacity;
+  animation: aiRippleSweep 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Smooth radial clip-path when View Transitions API is active */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 560ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * {

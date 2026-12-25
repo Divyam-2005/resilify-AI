@@ -13,7 +13,7 @@ const {
   cancelRun,
   unregisterRun,
 } = require('../services/pipelineRegistry');
-const { createAbortError, isAbortError } = require('../services/localAiService');
+const { createAbortError, isAbortError, extractByokOverride } = require('../services/localAiService');
 const { INCIDENT_PRESETS } = require('../data/presets');
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -76,6 +76,13 @@ const getIncidents = async (req, res, next) => {
  * POST /api/incidents/analyze - Synchronous JSON pipeline execution (with AbortController)
  */
 const analyzeIncident = async (req, res, next) => {
+  let byokOverride = null;
+  try {
+    byokOverride = extractByokOverride(req);
+  } catch (err) {
+    return next(err);
+  }
+
   const { rawLog, serviceName, model, demoMode, runSandbox } = req.body;
   const incidentId = new mongoose.Types.ObjectId().toString();
   const controller = new AbortController();
@@ -96,7 +103,8 @@ const analyzeIncident = async (req, res, next) => {
       rawLog,
       serviceName,
       userId: req.user._id,
-      model,
+      model: model || byokOverride?.model || undefined,
+      byokOverride,
       demoMode,
       runSandbox,
       signal: controller.signal,
@@ -123,7 +131,14 @@ const analyzeIncident = async (req, res, next) => {
  *        sandbox:result, pipeline:complete, pipeline:error
  * Automatically aborts Ollama + sandbox calls on req.on('close') or POST /api/incidents/:id/cancel.
  */
-const streamAnalyzeIncident = async (req, res) => {
+const streamAnalyzeIncident = async (req, res, next) => {
+  let byokOverride = null;
+  try {
+    byokOverride = extractByokOverride(req);
+  } catch (err) {
+    return next(err);
+  }
+
   const { rawLog, serviceName, model, demoMode, runSandbox } = req.body;
   const incidentId = new mongoose.Types.ObjectId().toString();
   const controller = new AbortController();
@@ -177,7 +192,8 @@ const streamAnalyzeIncident = async (req, res) => {
       rawLog,
       serviceName,
       userId: req.user._id,
-      model,
+      model: model || byokOverride?.model || undefined,
+      byokOverride,
       demoMode,
       runSandbox,
       onEvent: writeSSE,

@@ -75,6 +75,7 @@ const runPipeline = async ({
   serviceName,
   userId,
   model,
+  byokOverride = null,
   demoMode = false,
   runSandbox = true,
   onEvent,
@@ -138,6 +139,7 @@ const runPipeline = async ({
       runtime = await resolveAiProvider({
         requestedModel: model,
         timeoutMs: 1500,
+        override: byokOverride,
         signal,
       });
     }
@@ -259,6 +261,7 @@ const runPipeline = async ({
         llmOnline: true,
         provider: activeProvider,
         model: targetModel,
+        override: byokOverride,
         signal,
       });
       stageLatencies.parserMs = Date.now() - t1;
@@ -288,6 +291,7 @@ const runPipeline = async ({
         llmOnline: true,
         provider: activeProvider,
         model: targetModel,
+        override: byokOverride,
         signal,
       });
       stageLatencies.rcaMs = Date.now() - t2;
@@ -320,6 +324,7 @@ const runPipeline = async ({
         llmOnline: true,
         provider: activeProvider,
         model: targetModel,
+        override: byokOverride,
         onDelta: (delta) => emit('llm:token', { stage: 'PATCH', delta }),
         signal,
       });

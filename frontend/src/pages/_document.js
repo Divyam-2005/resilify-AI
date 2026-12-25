@@ -5,11 +5,11 @@
  */
 import { Html, Head, Main, NextScript } from "next/document";
 
-const THEME_BOOTSTRAP_SCRIPT = `(function(){try{var s=window.localStorage.getItem('resilify_theme');var t=(s==='light'||s==='dark')?s:'dark';document.documentElement.setAttribute('data-theme',t);document.documentElement.style.colorScheme=t;}catch(e){document.documentElement.setAttribute('data-theme','dark');document.documentElement.style.colorScheme='dark';}})();`;
+const THEME_BOOTSTRAP_SCRIPT = `(function(){try{var s=window.localStorage.getItem('resilify_theme');var t=(s==='light'||s==='dark')?s:'dark';document.documentElement.setAttribute('data-theme',t);document.documentElement.style.colorScheme=t;var m=window.sessionStorage.getItem('resilify_ai_mode');document.documentElement.setAttribute('data-ai-mode',m==='cloud'?'cloud':'local');}catch(e){document.documentElement.setAttribute('data-theme','dark');document.documentElement.style.colorScheme='dark';document.documentElement.setAttribute('data-ai-mode','local');}})();`;
 
 export default function Document() {
   return (
-    <Html lang="en" data-theme="dark" suppressHydrationWarning>
+    <Html lang="en" data-theme="dark" data-ai-mode="local" suppressHydrationWarning>
       <Head>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <link rel="apple-touch-icon" href="/resilify-logo.png" />

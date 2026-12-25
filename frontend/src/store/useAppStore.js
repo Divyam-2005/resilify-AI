@@ -20,6 +20,55 @@ import {
 
 const THEME_STORAGE_KEY = "resilify_theme";
 const MODEL_STORAGE_KEY = "resilify_selected_model";
+const SESSION_AI_MODE_KEY = "resilify_ai_mode";
+const SESSION_CLOUD_PRESET_KEY = "resilify_cloud_preset";
+const SESSION_CLOUD_MODEL_KEY = "resilify_cloud_model";
+const SESSION_CLOUD_API_KEY = "resilify_session_cloud_key";
+const SESSION_CLOUD_VERIFIED_KEY = "resilify_cloud_verified";
+
+export const CLOUD_PRESETS = [
+  { id: "groq", label: "Groq", defaultModel: "llama-3.3-70b-versatile" },
+  { id: "openai", label: "OpenAI", defaultModel: "gpt-4o-mini" },
+  { id: "openrouter", label: "OpenRouter", defaultModel: "meta-llama/llama-3.3-70b-instruct" },
+  { id: "gemini", label: "Gemini", defaultModel: "gemini-2.5-flash" },
+];
+
+export const maskApiKey = (rawKey) => {
+  const key = String(rawKey || "").trim();
+  if (!key) return "";
+  if (key.length <= 8) return `••••${key.slice(-4)}`;
+  const prefix = key.slice(0, 4);
+  const suffix = key.slice(-4);
+  return `${prefix}••••${suffix}`;
+};
+
+const readSession = (key, fallback = "") => {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const val = window.sessionStorage.getItem(key);
+    return val !== null ? val : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const writeSession = (key, val) => {
+  if (typeof window === "undefined") return;
+  try {
+    if (val === null || val === undefined || val === "") {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, String(val));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+const applyAiModeToDom = (mode) => {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-ai-mode", mode === "cloud" ? "cloud" : "local");
+};
 
 const applyThemeToDom = (theme) => {
   if (typeof document === "undefined") return;
@@ -78,6 +127,134 @@ export const useAppStore = create((set, get) => ({
     const next = get().theme === "dark" ? "light" : "dark";
     get().setTheme(next);
   },
+
+  // ─── Local <-> Cloud AI Mode & Session-Only BYOK Credentials ──────────────
+  aiMode: "local",
+  aiModeUserChosen: false,
+  cloudPreset: "groq",
+  cloudModel: "llama-3.3-70b-versatile",
+  cloudApiKey: "",
+  cloudKeyVerified: false,
+  cloudPopoverOpen: false,
+  localNoticeOpen: false,
+  modeRipple: null,
+
+  initAiMode: () => {
+    const storedMode = readSession(SESSION_AI_MODE_KEY, "");
+    const resolvedMode = storedMode === "cloud" ? "cloud" : "local";
+    const storedPreset = readSession(SESSION_CLOUD_PRESET_KEY, "groq");
+    const validPreset = CLOUD_PRESETS.some((p) => p.id === storedPreset) ? storedPreset : "groq";
+    const presetDefault =
+      CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "llama-3.3-70b-versatile";
+    const storedCloudModel = readSession(SESSION_CLOUD_MODEL_KEY, presetDefault) || presetDefault;
+    const storedKey = readSession(SESSION_CLOUD_API_KEY, "");
+    const storedVerified = readSession(SESSION_CLOUD_VERIFIED_KEY, "") === "true" && Boolean(storedKey);
+
+    applyAiModeToDom(resolvedMode);
+    set({
+      aiMode: resolvedMode,
+      aiModeUserChosen: storedMode === "cloud" || storedMode === "local",
+      cloudPreset: validPreset,
+      cloudModel: storedCloudModel,
+      cloudApiKey: storedKey,
+      cloudKeyVerified: storedVerified,
+    });
+  },
+
+  setAiMode: (nextMode, rippleOrigin = null) => {
+    const resolved = nextMode === "cloud" ? "cloud" : "local";
+    const prev = get().aiMode;
+
+    const commitMode = () => {
+      applyAiModeToDom(resolved);
+      writeSession(SESSION_AI_MODE_KEY, resolved);
+      set((state) => {
+        const nextModel =
+          resolved === "cloud"
+            ? state.cloudModel || state.systemHealth?.cloud?.model || "llama-3.3-70b-versatile"
+            : state.systemHealth?.ollama?.models?.[0]?.name ||
+              state.systemHealth?.ollama?.configuredModel ||
+              state.selectedModel;
+        return {
+          aiMode: resolved,
+          aiModeUserChosen: true,
+          selectedModel: nextModel || state.selectedModel,
+        };
+      });
+    };
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (prev !== resolved && !reducedMotion && rippleOrigin && typeof window !== "undefined") {
+      const rippleId = `ripple_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      set({
+        modeRipple: {
+          id: rippleId,
+          x: rippleOrigin.x,
+          y: rippleOrigin.y,
+          targetMode: resolved,
+        },
+      });
+
+      if (typeof document !== "undefined" && typeof document.startViewTransition === "function") {
+        try {
+          document.startViewTransition(() => {
+            commitMode();
+          });
+          return;
+        } catch {
+          // fall through to direct commit + CSS overlay ripple
+        }
+      }
+    }
+
+    commitMode();
+  },
+
+  clearModeRipple: (id) =>
+    set((state) => (state.modeRipple?.id === id ? { modeRipple: null } : state)),
+
+  setCloudCredentials: ({ preset, model, apiKey, verified = true }) => {
+    const validPreset = CLOUD_PRESETS.some((p) => p.id === preset) ? preset : "groq";
+    const presetDefault =
+      CLOUD_PRESETS.find((p) => p.id === validPreset)?.defaultModel || "llama-3.3-70b-versatile";
+    const cleanModel = String(model || presetDefault).trim() || presetDefault;
+    const cleanKey = String(apiKey || "").trim();
+
+    writeSession(SESSION_CLOUD_PRESET_KEY, validPreset);
+    writeSession(SESSION_CLOUD_MODEL_KEY, cleanModel);
+    if (cleanKey) {
+      writeSession(SESSION_CLOUD_API_KEY, cleanKey);
+      writeSession(SESSION_CLOUD_VERIFIED_KEY, verified ? "true" : "false");
+    }
+
+    set((state) => ({
+      cloudPreset: validPreset,
+      cloudModel: cleanModel,
+      cloudApiKey: cleanKey || state.cloudApiKey,
+      cloudKeyVerified: cleanKey ? Boolean(verified) : state.cloudKeyVerified,
+      selectedModel: state.aiMode === "cloud" ? cleanModel : state.selectedModel,
+    }));
+  },
+
+  clearCloudKey: () => {
+    writeSession(SESSION_CLOUD_API_KEY, null);
+    writeSession(SESSION_CLOUD_VERIFIED_KEY, null);
+    set({
+      cloudApiKey: "",
+      cloudKeyVerified: false,
+    });
+  },
+
+  openCloudPopover: () => set({ cloudPopoverOpen: true, localNoticeOpen: false }),
+  closeCloudPopover: () => set({ cloudPopoverOpen: false }),
+  toggleCloudPopover: () =>
+    set((state) => ({ cloudPopoverOpen: !state.cloudPopoverOpen, localNoticeOpen: false })),
+  openLocalNotice: () => set({ localNoticeOpen: true, cloudPopoverOpen: false }),
+  closeLocalNotice: () => set({ localNoticeOpen: false }),
 
   // ─── Live System Health & Dual-Mode AI Runtime (Ollama / Cloud / Demo) ───
   systemHealth: {
@@ -173,7 +350,18 @@ export const useAppStore = create((set, get) => ({
             data?.ollama?.configuredModel ||
             "qwen2.5-coder:1.5b-instruct-q4_K_M";
 
+      const stateBefore = get();
+      const shouldAutoCloud =
+        !stateBefore.aiModeUserChosen &&
+        !stateBefore.cloudApiKey &&
+        runtime.mode === "cloud";
+
+      if (shouldAutoCloud) {
+        applyAiModeToDom("cloud");
+      }
+
       set({
+        aiMode: shouldAutoCloud ? "cloud" : stateBefore.aiMode,
         systemHealth: {
           status: data?.status || "degraded",
           runtime,
@@ -191,7 +379,10 @@ export const useAppStore = create((set, get) => ({
           lastCheckedAt: new Date().toISOString(),
           error: null,
         },
-        selectedModel: resolvedModel,
+        selectedModel:
+          (shouldAutoCloud || stateBefore.aiMode === "cloud") && stateBefore.cloudApiKey
+            ? stateBefore.cloudModel || resolvedModel
+            : resolvedModel,
         healthLoading: false,
       });
     } catch (err) {
