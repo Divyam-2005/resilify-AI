@@ -17,6 +17,15 @@
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" />
 </p>
 
+<p align="center">
+  <a href="https://resilify-ai.vercel.app"><strong>Live Web App</strong></a> ·
+  <a href="https://github.com/Divyam-2005/resilify-AI/releases/latest"><strong>Windows Desktop App (v2.1.0)</strong></a> ·
+  <a href="#architecture"><strong>Architecture</strong></a>
+</p>
+
+<img width="750" height="480" alt="image" src="https://github.com/user-attachments/assets/904d8499-1226-48bf-97f9-8ab5883a9022" />
+
+
 ---
 
 ## Why Resilify AI?
@@ -76,7 +85,7 @@ flowchart LR
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/YOUR_USERNAME/resilify-AI.git
+git clone https://github.com/Divyam-2005/resilify-AI.git
 cd resilify-AI
 ```
 
